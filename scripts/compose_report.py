@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""Compose a cohort portrait from a private roster and immutable MCP snapshots."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import fcntl
+import hashlib
+import json
+import os
+import re
+import secrets
+import sys
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+
+from common import DISCOVERY_EDITION, OVERVIEW_EDITION, OUTPUT, ROOT, ROUTES, VIEWS, SkillError, digest, now, output_path, read_json, write_json
+from forms import default_limits, form_id, limits, question_business, render_form, text, validate_submission
+from intake import identity_rows, load_roster, roster_business_hint
+
+
+def parser():
+    p = argparse.ArgumentParser(description='存量客户画像：本地预检、名单确权、业务确认与可复核交付')
+    p.add_argument('--input', type=Path, help='新批次的 CSV / XLSX；续办只需 --run')
+    p.add_argument('--run', help='本 Skill output/ 下的批次名；默认生成独立批次')
+    p.add_argument('--business', help='您公司的主要产品或服务，不是名单里企业的业务')
+    p.add_argument('--goal', help='本次要验证的业务问题')
+    p.add_argument('--sheet')
+    p.add_argument('--name-column')
+    p.add_argument('--credit-column')
+    p.add_argument('--local-column', action='append', default=[], help='明确允许留在本机的附加列；可重复')
+    p.add_argument('--allow-model-file', type=Path, action='append', default=[], help='明确授权的额外本地建模文件；与确认单路径对应')
+    p.add_argument('--max-calls', type=int, help='基础阶段的原始接口调用总上限')
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument('--live', action='store_true', help='允许本次按已确认范围发起单项数据查询')
+    mode.add_argument('--dry-run', action='store_true', help='只做本地预检（默认），不接触 MCP')
+    action = p.add_mutually_exclusive_group()
+    action.add_argument('--overview', action='store_true', help='从基础证据提炼本批核心问题，不追加专题')
+    action.add_argument('--submit', type=Path, help='提交表单导出的 JSON')
+    action.add_argument('--review-snapshot', metavar='SNAPSHOT', help='用当前产品目录离线重开本批已保存快照的深查表单，不取数')
+    action.add_argument('--publish-snapshot', metavar='SNAPSHOT', help='离线按已冻结的同期间范围发布完整画像，补页不缩小原客群')
+    action.add_argument('--from-report', type=Path, help='从本批已冻结的基础或深查 report.json 离线重编，不读取账本或取数')
+    p.add_argument('--out-dir', type=Path, help='--from-report 专用：同批次内的新目录，禁止覆盖旧件')
+    p.add_argument('--output', type=Path, help='JSON 文件名或本批次内的路径')
+    p.add_argument('--report-output', type=Path, help='本批次内报告路径；同一结果产出 HTML/MD/XLSX')
+    p.add_argument('--markdown-only', action='store_true', help='仅生成 JSON/Markdown，无需 Node.js')
+    p.add_argument('--pdf', action='store_true', help='同时生成 PDF（需要 Chromium）')
+    return p
+
+
+def short_hash(value):
+    return digest(value)[7:27]
+
+
+def _patharg(path):
+    if not path.is_absolute() and path.parts[0] == 'output':
+        return ROOT / path
+    return path
+
+
+def run_directory(a):
+    key = a.run
+    if not key and a.submit:
+        doc = read_json(a.submit)
+        key = doc.get('run_key') if isinstance(doc, dict) else None
+        if not key:
+            raise SkillError('确认单缺少批次名。')
+    for path in (a.output, a.report_output):
+        if path and len(path.parts) > 1:
+            relative = output_path(_patharg(path)).relative_to(OUTPUT.resolve())
+            if len(relative.parts) < 2:
+                raise SkillError('请使用 output/<批次名>/ 下的输出路径。')
+            if key and key != relative.parts[0]:
+                raise SkillError('输出必须位于当前批次目录中。')
+            key = relative.parts[0]
+    key = key or ('portrait-' + now()[:10] + '-' + secrets.token_hex(4))
+    if not isinstance(key, str) or not re.fullmatch(r'[\w-]{1,80}', key):
+        raise SkillError('批次名只允许字母、数字、汉字、下划线和连字符。')
+    return output_path(OUTPUT / key)
+
+
+@contextmanager
+def locked_run(run):
+    run.mkdir(parents=True, exist_ok=True, mode=0o700)
+    state = run / '.state'
+    state.mkdir(mode=0o700, exist_ok=True)
+    with (state / 'lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SkillError('该批次正在处理；请稍后使用同一 --run 继续。') from None
+        yield state
+
+
+def intake(a, run, state):
+    request_path, roster_path = state / 'request.json', state / 'roster.json'
+    rows = None
+    if a.input:
+        rows = load_roster(a.input, sheet=a.sheet, name_column=a.name_column, credit_column=a.credit_column,
+                           local_columns=a.local_column)
+    if request_path.exists():
+        req = read_json(request_path)
+        if rows is not None and digest(rows) != req['input_digest']:
+            raise SkillError('本批名单已冻结。更换名单或授权列请另建批次。')
+        if a.max_calls is not None and req['limits']['max_calls'] != a.max_calls:
+            raise SkillError('基础调用上限已冻结；请另开批次。')
+        if a.business and req['business'] and req['business'] != a.business.strip():
+            raise SkillError('已冻结的批次不能用命令行改业务线；请使用确认单或另开批次。')
+        if a.goal and req['goal'] and req['goal'] != a.goal.strip():
+            raise SkillError('分析目标已冻结；请通过确认单调整。')
+        if a.business and not req['business']:
+            req['business'] = text(a.business, '您公司的主要产品或服务')
+            write_json(request_path, req)
+        return req, rows if rows is not None else read_json(roster_path)
+    if rows is None:
+        raise SkillError('新批次必须提供 --input CSV/XLSX。')
+    caps = default_limits(len(rows))
+    if a.max_calls is not None:
+        caps['max_calls'] = a.max_calls
+    req = dict(run_key=run.name, row_count=len(rows), input_digest=digest(rows), local_columns=a.local_column,
+               business=text(a.business,'您公司的主要产品或服务') if a.business else '', goal=text(a.goal,'分析目标') if a.goal else '识别名单企业的业务共性及与本方产品或服务有关的经营环节',
+               batch_key='batch_' + secrets.token_hex(12), limits=limits(caps), created_at=now())
+    write_json(roster_path, rows)
+    write_json(request_path, req)
+    return req, rows
+
+
+def meta(request, current, *, stage, live, scope=None):
+    scope = scope or {}
+    history = current.get('history', [])
+    if stage == 'overview':
+        history = [r for r in history if r.get('stage') in ('base', 'resolution')]
+        return {'run_key': request['run_key'], 'business': request['business'], 'goal': request['goal'], 'stage': stage,
+                'mode': 'live' if live else 'dry-run', 'snapshot_id': current.get('snapshot_id'),
+                'generated_at': now(), 'complete': bool(history and all(r.get('complete') for r in history)),
+                'run_history': history}
+    return {'run_key':request['run_key'], 'business':request['business'], 'goal':request['goal'],
+            'mode':'live' if live else 'dry-run', 'stage':stage,'snapshot_id':current.get('snapshot_id'),
+            'generated_at':now(), 'complete': bool(history and all(r.get('complete') for r in history)),
+            'period':scope.get('period', current.get('period')), 'selections':scope.get('selections', current.get('selections', [])),
+            'user_groups':scope.get('user_groups', current.get('user_groups', [])), 'models':scope.get('models', {'task':'none'}),
+            'run_history':history, 'local_columns':list(request['local_columns'])}
+
+
+def _saved_scope(state, current):
+    """Only combine scopes actually executed on this lineage and in the same window."""
+    period = current.get('period')
+    sources, selections, groups = [], {}, {}
+    for step in current['history']:
+        if step['stage'] != 'topics':
+            continue
+        sid = step['snapshot_id']
+        saved = current if sid == current['snapshot_id'] else read_json(
+            state / 'enriched' / (short_hash(sid) + '.json'))
+        if saved.get('snapshot_id') != sid or saved.get('root_snapshot') != current.get('root_snapshot'):
+            raise SkillError('专题确认记录与快照链不一致；未合并其他名单或生成报告。')
+        if saved.get('period') != period:
+            continue
+        sources.append(sid)
+        for item in saved.get('selections', []):
+            key = (item['cohort_key'], item['topic'], tuple(sorted(item['product_ids'])))
+            selections.setdefault(key, set()).update(item['subject_ids'])
+        for group in saved.get('user_groups', []):
+            groups.setdefault(group['cohort_key'], set()).update(group['subject_ids'])
+    return {'mode': 'saved_scopes', 'models': {'task': 'none'}, 'period': period,
+            'scope_snapshots': sources,
+            'selections': [{'cohort_key': k, 'topic': t, 'product_ids': list(p), 'subject_ids': sorted(ids)}
+                           for (k, t, p), ids in selections.items()],
+            'user_groups': [{'cohort_key': k, 'subject_ids': sorted(ids)} for k, ids in groups.items()]}
+
+
+def draft(run, request, current, views=None, build=None, *, rows=()):
+    sid = current.get('snapshot_id')
+    hint = roster_business_hint(rows) if not sid and question_business(request['business']) else None
+    directory = run / 'forms' / form_id(request,sid)[7:27]
+    if sid:
+        directory = directory / ('catalog-' + short_hash(ROUTES))
+    page = directory / 'review.html'
+    if not page.exists():
+        render_form(page, request=request, snapshot_id=sid, views=views, report=build() if build else None,
+                    business_hint=hint)
+    return {'run':run.name, 'status':'awaiting_scope' if sid else 'awaiting_business', 'form':str(page),
+            'snapshot_id':sid, 'row_count':request['row_count'], 'subject_count':len((views or {}).get('subjects', [])),
+            **({'business_hint': hint} if hint else {})}
+
+
+def _outputs(a, run, folder):
+    def dest(arg, default, suffixes):
+        p = folder / default if arg is None else (folder / arg if len(arg.parts)==1 else _patharg(arg))
+        p = output_path(p, run)
+        if p.is_relative_to(run / '.state') or p.is_relative_to(run / 'forms') or p.suffix.lower() not in suffixes:
+            raise SkillError('输出扩展名或路径无效，不得写入状态或表单目录。')
+        return p
+    document = dest(a.report_output, 'report.html', {'.html','.md'})
+    paths = {'json':dest(a.output, 'report.json', {'.json'}), 'md':document.with_suffix('.md')}
+    if not a.markdown_only:
+        paths.update(html=document.with_suffix('.html'), xlsx=document.with_suffix('.xlsx'))
+        if a.pdf:
+            paths['pdf'] = document.with_suffix('.pdf')
+    return paths
+
+
+def public_scope(scope):
+    settings = scope.get('models', {})
+    if not settings.get('files'):
+        return scope
+    sources = [{k: v for k, v in source.items() if k != 'path'} for source in settings['files']]
+    return {**scope, 'models': {**settings, 'files': sources}}
+
+
+def _write_bundle(report, paths):
+    from render_report import publish
+    write_json(paths['json'], report)
+    publish(report, html_path=paths.get('html'), md_path=paths['md'],
+            xlsx_path=paths.get('xlsx'), pdf_path=paths.get('pdf'))
+
+
+def _recompile_target(run, source, path):
+    target = output_path(run / path if len(path.parts) == 1 else _patharg(path), run)
+    if (target == run or target.relative_to(run).parts[0] in ('.state', 'forms')
+            or target.exists() or source.is_relative_to(target)):
+        raise SkillError('新报告必须写入本批次下尚不存在的独立目录，不覆盖历史交付。')
+    return target
+
+
+def _recompile_overview(frozen, checksum):
+    from analysis import BASE_PRODUCT_IDS, refresh_quality
+    from overview_questions import write_overview
+
+    core, subject, data = (frozen.get(k) for k in ('core_analysis', 'subject', 'data_source'))
+    if not all(isinstance(item, dict) for item in (core, subject, data, frozen.get('caliber'))):
+        raise SkillError('基础报告缺少统计、名单或溯源结构。')
+    if core.get('portfolio_article'):
+        raise SkillError('这已经是重编的研究报告；请用 render_report.py 直接重渲染冻结结论。')
+    if (data.get('stage') != 'overview' or data.get('snapshot_id') != subject.get('snapshot_id')
+            or any(core.get(k) for k in ('topics', 'cohorts', 'models', 'local_labels', 'portfolio_chapters'))):
+        raise SkillError('基础报告的快照或范围不一致，未重编。')
+    profiles = core.get('profiles')
+    if not all(isinstance(core.get(k), list) for k in ('profiles', 'mappings', 'evidence', 'coverage')):
+        raise SkillError('基础报告缺少冻结的主体、名单映射、证据或覆盖记录。')
+    ids = {p.get('subject_id') for p in profiles if isinstance(p, dict) and p.get('subject_id')}
+    if len(ids) != len(profiles) or len(ids) != subject.get('enterprise_count'):
+        raise SkillError('基础报告的独立企业数与名单不一致。')
+    if any(not isinstance(row, dict) or row.get('product_id') not in BASE_PRODUCT_IDS
+           for key in ('evidence', 'coverage') for row in core[key]):
+        raise SkillError('基础报告混有非基础产品记录，未重编。')
+    data.update(analysis_edition=OVERVIEW_EDITION, analysis_mode='offline',
+                source_file_sha256=checksum, generated_at=now())
+    report = refresh_quality(write_overview(frozen))
+    comparison = core.get('offer_roster')
+    if comparison and comparison.get('study_title') and comparison.get('rows'):
+        from materials_manuscript import build_materials_research
+
+        return build_materials_research(report)
+    from portfolio_board_modeling import build_universal_overview_research
+
+    return build_universal_overview_research(report)
+
+
+def _from_report(a):
+    if (a.live or a.input or a.business or a.goal or a.local_column or a.allow_model_file or
+            a.max_calls is not None or a.output or a.report_output or a.sheet or a.name_column or a.credit_column):
+        raise SkillError('--from-report 只读取一份冻结报告；不接受取数、改业务、训练或改名单选项。')
+    source = output_path(_patharg(a.from_report))
+    parts = source.relative_to(OUTPUT.resolve()).parts
+    if len(parts) < 2 or source.suffix.lower() != '.json' or (a.run and a.run != parts[0]):
+        raise SkillError('请指定同一批次 output/ 下已有的 report.json。')
+    run = OUTPUT.resolve() / parts[0]
+    target = _recompile_target(run, source, a.out_dir) if a.out_dir is not None else None
+    payload = source.read_bytes()
+    checksum = hashlib.sha256(payload).hexdigest()
+    try:
+        frozen = json.loads(payload)
+    except (UnicodeError, ValueError):
+        raise SkillError('冻结报告不是有效的 JSON。') from None
+    del payload
+    subject = frozen.get('subject') if isinstance(frozen, dict) else None
+    if not isinstance(subject, dict) or subject.get('run_key') != run.name:
+        raise SkillError('冻结报告与批次名不符，未生成报告。')
+    if subject.get('stage') == 'overview':
+        report = _recompile_overview(frozen, checksum)
+    else:
+        from portfolio_report import build_portfolio
+        report = build_portfolio(frozen, source_file_sha256=checksum)
+    if target is None:
+        target = _recompile_target(run, source, Path(report['title']))
+    del frozen
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.recompile-', dir=target.parent) as tmp:
+        bundle = Path(tmp) / 'bundle'
+        paths = _outputs(a, run, bundle)
+        _write_bundle(report, paths)
+        # All formats are siblings. An existing populated directory cannot be replaced by rename.
+        if target.exists():
+            raise SkillError('目标目录已存在；未覆盖已有文件。')
+        bundle.rename(target)
+    return {'status': 'delivered', 'mode': 'offline', 'snapshot_id': report['subject']['snapshot_id'],
+            'subject_count': report['subject']['enterprise_count'], 'source_file_sha256': checksum,
+            'files': {k: str(target / p.name) for k, p in paths.items()}}
+
+
+def deliver(a, run, request, rows, views, metadata, scope):
+    from analysis import build_report, refresh_quality
+    basic = metadata['stage'] == 'overview'
+    portfolio = not basic and scope.get('mode') in ('deep', 'saved_scopes')
+    if portfolio:
+        from portfolio_report import EDITION, build_portfolio
+        edition = EDITION
+    else:
+        edition = OVERVIEW_EDITION if basic else DISCOVERY_EDITION
+    signature = short_hash([edition,request['input_digest'],metadata['snapshot_id'],metadata['business'],metadata['goal'],
+                            metadata['mode'],scope,a.markdown_only,a.pdf,str(a.output or ''),str(a.report_output or '')])
+    folder = run / 'deliveries' / signature
+    manifest = folder / 'manifest.json'
+    if manifest.exists():
+        receipt = read_json(manifest)
+        if not all(Path(p).is_file() for p in receipt['files'].values()):
+            raise SkillError('已归档交付物有缺失；请用保留的 JSON 独立重渲染，不重新取数。')
+        return receipt
+    paths = _outputs(a,run,folder)
+    if any(p.exists() or p == manifest for p in paths.values()):
+        raise SkillError('指定文件已存在或与交付清单同名；不会覆盖历史交付物。')
+    visible = public_scope(scope)
+    settings = scope.get('models', {'task': 'none'})
+    report = build_report(rows, views, {**metadata, 'models': visible.get('models', {'task': 'none'})})
+    if settings['task'] != 'none':
+        from modeling import evaluate
+        report['core_analysis']['models'] = evaluate(report, rows, settings)
+        refresh_quality(report)
+    report['data_source']['snapshot_id'] = metadata['snapshot_id']
+    report['data_source']['analysis_edition'] = edition
+    report['data_source']['analysis_mode'] = metadata['mode']
+    history_fields = ('stage', 'run_id', 'snapshot_id', 'state', 'complete')
+    if not basic:
+        history_fields += ('calls_used', 'products', 'products_queried', 'counts', 'warnings')
+    report['data_source']['run_history'] = [
+        {k: r[k] for k in history_fields if k in r}
+        for r in metadata['run_history']
+    ]
+    report['core_analysis']['confirmed_scope'] = visible
+    if portfolio:
+        report = build_portfolio(report)
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(prefix='.publish-', dir=folder) as tmp:
+        stage = {kind: Path(tmp) / target.name for kind, target in paths.items()}
+        _write_bundle(report, stage)
+        for key, dest in paths.items():
+            dest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.replace(stage[key], dest)
+    receipt = {'run':run.name, 'status':'dry_run' if metadata['mode']=='dry-run' else 'delivered',
+               'snapshot_id':metadata['snapshot_id'], 'complete':metadata['complete'], 'row_count':len(rows),
+               'subject_count': len(report['core_analysis']['profiles']), 'files':{k:str(p) for k,p in paths.items()}}
+    write_json(manifest, receipt)
+    return receipt
+
+
+def check_model_files(settings, allowed):
+    files = settings.get('files', [])
+    if not isinstance(files, list):
+        raise SkillError('附加建模文件必须是列表。')
+    whitelist = {p.resolve() for p in allowed}
+    for source in files:
+        if not isinstance(source, dict) or not isinstance(source.get('path'), str) or Path(source['path']).expanduser().resolve() not in whitelist:
+            raise SkillError('附加文件只可读取通过 --allow-model-file 显式授权的路径。')
+
+
+def _preflight_live_batch(a, state):
+    if a.live:
+        from portrait_task import assert_live_batch
+        assert_live_batch(state)
+
+
+async def run_workflow(a, run, state):
+    # Read-only admission under the batch lock, ahead of intake/form mutations
+    # or opening an MCP session.
+    _preflight_live_batch(a, state)
+    req, rows = intake(a,run,state)
+    def cohort_ref(key):
+        return 'grp_' + short_hash([req['batch_key'], key])
+
+    def relabel(view_data, labels):
+        for subject in view_data['subjects']:
+            if subject.get('cohort_keys'):
+                subject['cohort_keys'] = [labels.get(k, k) for k in subject['cohort_keys']]
+
+    latest = state / 'latest.json'
+    current = read_json(latest) if latest.exists() else {}
+    root_snapshot = current.get('snapshot_id')
+    views = {name: [] for name in VIEWS}
+    answer = read_json(a.submit) if a.submit else None
+    replay = state / ('submitted-' + short_hash([answer, a.markdown_only, a.pdf, str(a.output or ''), str(a.report_output or '')]) + '.json') if answer else None
+    if replay and replay.exists():
+        return read_json(replay)
+    archive = a.review_snapshot if a.review_snapshot is not None else a.publish_snapshot
+    requested_snapshot = archive if archive is not None else (answer.get('snapshot_id') if isinstance(answer, dict) else None)
+    if requested_snapshot is not None and requested_snapshot != root_snapshot:
+        previous = state / 'enriched' / (short_hash(requested_snapshot) + '.json')
+        if previous.is_file():
+            ref = read_json(previous)
+            if ref.get('root_snapshot') == root_snapshot and ref.get('snapshot_id') == requested_snapshot:
+                current = ref
+    if archive is not None and (not current or current['snapshot_id'] != archive):
+        raise SkillError('本批次没有该快照的已保存结果；不会联网或改用基础快照。')
+    if current:
+        from workflow import load_phase
+        views, _ = load_phase(state / current['phase'])
+        relabel(views, current.get('cohort_labels', {}))
+    async def overview():
+        base, base_views = current, views
+        if current.get('root_snapshot'):
+            # The user can choose "only the basics" on a previously enriched
+            # form. Never borrow its period, scoped groups, or acquired topics.
+            base = read_json(latest)
+            if base.get('snapshot_id') != current['root_snapshot']:
+                raise SkillError('当前名单的基础快照与专题确认单不一致；未交付其他名单的数据。')
+            base_views, _ = load_phase(state / base['phase'])
+        metadata = meta(req, base, stage='overview', live=bool(base) or a.live)
+        return await asyncio.to_thread(deliver, a, run, req, rows, base_views, metadata, {'mode': 'overview'})
+
+    if a.publish_snapshot is not None:
+        if not current.get('root_snapshot'):
+            return await overview()
+        scope = _saved_scope(state, current)
+        metadata = meta(req, current, stage='final', live=True, scope=scope)
+        return await asyncio.to_thread(deliver, a, run, req, rows, views, metadata, scope)
+    def review_current():
+        from analysis import build_report
+        def build():
+            scope = _saved_scope(state, current) if current.get('root_snapshot') else None
+            return build_report(rows, views, meta(req, current, stage='review', live=True, scope=scope))
+        return draft(run, req, current, views, build)
+
+    if a.review_snapshot is not None:
+        return review_current()
+    # A transient transport failure must not invalidate the original business form.
+    business_memo = state / 'business-submission.json'
+    resumed_business = False
+    if isinstance(answer, dict) and answer.get('mode') == 'business' and business_memo.exists():
+        approved = read_json(business_memo)
+        resumed_business = (approved['digest'] == digest(answer) and approved['scope']['business'] == req['business']
+                            and approved['scope']['goal'] == req['goal'])
+    if resumed_business:
+        scope = approved['scope']
+    else:
+        scope = validate_submission(answer, req, current.get('snapshot_id'), views) if answer is not None else {}
+    mode = scope.get('mode') or ('overview' if a.overview else None)
+    if scope:
+        if mode == 'business' and not a.live:
+            raise SkillError('业务表单已填写；要开始基础查证请加 --live。本次未发起查询。')
+        check_model_files(scope.get('models',{}), a.allow_model_file)
+        changed = (scope['business'],scope['goal']) != (req['business'],req['goal'])
+        if mode == 'business' and not resumed_business:
+            write_json(business_memo, {'digest': digest(answer), 'scope': scope})
+        req.update(business=scope['business'], goal=scope['goal'])
+        write_json(state / 'request.json', req)
+        if changed and current and mode != 'overview':
+            return review_current()
+    if question_business(req['business']):
+        return draft(run, req, {}, rows=rows)
+    if not current and not a.live:
+        return await overview()
+    if mode in ('resolve','deep') and not a.live:
+        raise SkillError('已选新的确权或深查范围；要发起数据查询请显式指定 --live。')
+    roster_rows = None if current else identity_rows(rows)
+    if not current and not roster_rows:
+        return await overview()
+    if not current or mode in ('resolve','deep'):
+        from mcp_client import connect
+        from portrait_task import open_task
+        from workflow import execute_stage, stage
+        async with connect() as client, open_task(client, state, live=a.live) as task:
+            if not current:
+                roster = await stage(task, roster_rows, req['batch_key'])
+                op = 'base'
+                args = dict(roster_id=roster, business_scope_hash=digest([req['business'], req['goal']]), limits=req['limits'])
+            elif mode == 'resolve':
+                op = 'resolution'
+                args = dict(snapshot_id=current['snapshot_id'], decisions=scope['decisions'], limits=scope['limits'])
+            else:
+                selections = [{**s, 'cohort_key': cohort_ref(s['cohort_key'])} for s in scope['selections']]
+                op = 'topics'
+                args = dict(snapshot_id=current['snapshot_id'], analysis_scope_hash=digest(scope),
+                            selections=selections, period=scope['period'], limits=scope['limits'])
+            phase = 'phases/' + op + '-' + short_hash(args)
+            views, result = await execute_stage(task, op, args, state / phase)
+            labels = {**current.get('cohort_labels', {}),
+                      **{cohort_ref(s['cohort_key']): s['cohort_key'] for s in scope.get('selections', [])}}
+            relabel(views, labels)
+            current = {'snapshot_id':result['snapshot_id'], 'phase':phase, 'history':[*current.get('history',[]),result],
+                       'selections':scope.get('selections',[]), 'period':scope.get('period'), 'user_groups':scope.get('user_groups',[])}
+            if op == 'topics':
+                current['cohort_labels'] = labels
+                current['root_snapshot'] = root_snapshot
+                write_json(state / 'enriched' / (short_hash(result['snapshot_id']) + '.json'), current)
+            else:
+                write_json(latest, current)
+    if mode in (None, 'business', 'resolve', 'overview'):
+        result = await overview()
+        if mode != 'overview':
+            # The customer already has a complete basic delivery. The form is
+            # a separate, optional entry point, never part of its contents.
+            result = {**result, 'form': review_current()['form']}
+    else:
+        metadata = meta(req,current,stage='final',live=True,scope=scope)
+        result = await asyncio.to_thread(deliver, a, run, req, rows, views, metadata, scope)
+        if mode == 'deep':
+            # One canonical review per snapshot, including previously confirmed
+            # same-period subjects; the delivery itself keeps the scope asked for.
+            result['form'] = review_current()['form']
+    if replay:
+        write_json(replay, result)
+    return result
+
+
+def main():
+    a = parser().parse_args()
+    if a.pdf and a.markdown_only:
+        raise SkillError('--pdf 不能与 --markdown-only 一起使用。')
+    os.umask(0o077)
+    if a.from_report is not None:
+        print(json.dumps(_from_report(a), ensure_ascii=False, indent=2))
+        return
+    if a.out_dir is not None:
+        raise SkillError('--out-dir 仅与 --from-report 同用；常规批次使用 --report-output。')
+    if a.review_snapshot is not None or a.publish_snapshot is not None:
+        if not a.run or a.live or a.input or a.business or a.goal:
+            raise SkillError('离线快照操作必须使用已有 --run，不接受新名单、业务或 --live。')
+    if a.review_snapshot is not None and (a.output or a.report_output or a.pdf or a.markdown_only):
+        raise SkillError('--review-snapshot 只重开表单；发布报告请使用 --publish-snapshot。')
+    directory = run_directory(a)
+    _preflight_live_batch(a, directory / '.state')
+    with locked_run(directory) as state:
+        result = asyncio.run(run_workflow(a,directory,state))
+    print(json.dumps(result,ensure_ascii=False,indent=2))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (SkillError, OSError) as err:
+        sys.exit(str(err) if isinstance(err, SkillError) else '本地文件或依赖不可用，未覆盖已有交付物。')
+    except ImportError:
+        sys.exit('缺少本 Skill 的脚本或依赖，请按 README 配置后使用同一批次继续。')
+    except Exception:
+        sys.exit('本地画像处理失败；已保留状态。请不要清空账本或另起批次重新取数。')

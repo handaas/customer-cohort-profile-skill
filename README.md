@@ -1,0 +1,111 @@
+# 存量客户群体画像
+
+把现有客户名单和贵公司实际提供的产品或服务放在一起研究：先看名单里反复出现的经营活动，再查哪些是同类业务、哪些只是相关环节。报告和 Excel 保留企业、家数与证据，不能用来预测谁会买。
+
+## 一句话安装
+
+```sh
+python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt && python scripts/install_charts.py
+```
+
+配置本 Skill 专属的 `CUSTOMER_COHORT_PROFILE_MCP_URL` 与 `CUSTOMER_COHORT_PROFILE_MCP_TOKEN`（至少 32 位随机字符，只放在客户端密钥设置或受控环境变量中，不写入 URL、仓库、日志或聊天；泄露后立即轮换）。先运行 `python scripts/mcp_client.py ping` 核对 46 个查询工具，再提交业务确认单并加 `--live` 执行真实查询；`--dry-run` 只做本地预检，`--live` 才会按已确认范围发起可能计费的单项查询。令牌由你保管，请勿泄露。
+
+## 运行环境
+
+Python 3.10+；生成含图表的 HTML/PDF 需要 Node.js。打开已生成的报告或只生成 Markdown 不需要 Node.js。PDF 另需 Chromium。脚本均以本目录为准：
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python scripts/install_charts.py                # 安装阶段；固定版本 + SHA-256
+# 隔离网络：python scripts/install_charts.py --from-dir /path/to/verified/echarts-assets
+python scripts/validate_config.py --allow-placeholders
+```
+
+报告生成和查看不访问 CDN。图形依赖缺失时报错，不生成空白图表；可选 `--markdown-only`。生成 PDF 时可安装 `python -m playwright install chromium`。
+
+## MCP：只负责查数，凭证留在服务进程
+
+本 Skill 连接新版「企业客户画像洞察 MCP」。MCP 只提供 46 个 `portrait_query_*` 查询工具，每次查一个数据产品的一页；名单、确权计划、进度、证据和报告都由 Skill 在本机管理。不支持旧版七个工作流工具。
+
+专用 Streamable HTTP 配置：`CUSTOMER_COHORT_PROFILE_MCP_URL`、`CUSTOMER_COHORT_PROFILE_MCP_TOKEN`。不要将令牌写进 URL，也不复用其他服务的令牌。
+
+本地 stdio 联调时，相邻仓库应有 `customer-cohort-profile-mcp-server/server/mcp_server.py`。以下在本 Skill 目录中执行，**直接引用已有 `.env` 的路径，不复制、不 source、不显示任何值**。解释器须具备该服务的依赖。为不同账户使用不同批次，不混用连接配置或本地账本。
+
+```sh
+export HANDAAS_MCP_SERVER_ROOT="$(cd ../../handaas-mcp-server && pwd)"
+export HANDAAS_UNIFIED_ENV="$HANDAAS_MCP_SERVER_ROOT/customer-cohort-profile-mcp-server/.env"
+export CUSTOMER_COHORT_PROFILE_MCP_PYTHON="$HANDAAS_MCP_SERVER_ROOT/customer-cohort-profile-mcp-server/mcp_env/bin/python"
+PORTRAIT_LIVE=0 python scripts/mcp_client.py ping  # 仅验证工具清单，不访问旷湖
+# 获得真实取数授权后，本地开启服务侧查询；实际执行仍须提交确认单并加 --live
+# export PORTRAIT_LIVE=1
+```
+
+`HANDAAS_UNIFIED_ENV` 由服务包装器在子进程内读取；它必须是一整组与目标对接器匹配的配置。使用非默认对接器时，将 `HANDAAS_INTEGRATOR_ID` 设为对应的对接器 ID。私密环境不要共享 `output/`、数据库、确认单或快照。每次查询可能计费；`--live` 允许在已确认的企业、专题、期间和调用上限内访问旷湖。服务还须开启 `PORTRAIT_LIVE=1`。先以合成数据离线验证，不能把 `ping` 当成已验证接口授权或有数据。
+
+## 从名单到交付
+
+先离线看企业名称，有明显线索就说明从哪里看出来，再请用户用一句话介绍自己公司的产品或服务；没有线索不硬猜。名称只用于提问，不用于确认企业主营。基础画像根据已查证资料选择共性和对照问题；业务已明确时，另对照贵公司业务与名单经营记录，证据不足就说明不能判断，不追加取数。
+
+例如比较具体业务词有哪些跨登记行业、各行业的规模构成差多少、集中注册城市的内部结构是否单一。有可比的行业和分母才写差异，标签截断不当作没有该词；注册地不等于经营地。没有可靠交叉时可只描述覆盖较好的基础事实。图表按问题选，完整计数和原始字段留在 Excel。
+
+```sh
+# 第一次不填业务：本地查看名称线索、创建确认单，不发送名单
+python scripts/compose_report.py --input 客户.xlsx --sheet 客户 --run 客户结构
+# 填业务线后执行基础查证；按实际证据交付基础画像，另附可选确认单
+python scripts/compose_report.py --run 客户结构 --submit 业务确认.json --live
+# 路径一：再次领取本批基础画像；有快照不发新请求
+python scripts/compose_report.py --run 客户结构 --overview
+# 路径二：按已确权主体勾选历史专题，从浏览器导出范围
+python scripts/compose_report.py --run 客户结构 --submit 专题确认.json --live
+# 已有快照：按当前产品目录重新打开版本化确认单，不访问上游、不新增查询
+python scripts/compose_report.py --run 客户结构 --review-snapshot snap_...
+# 小范围补页后给全名单交付：合并该快照链同期间已查证的企业和产品，不再次调用 MCP
+python scripts/compose_report.py --run 客户结构 --publish-snapshot snap_...
+# 已有同批基础或深查 report.json：离线重编报告，按需附 --pdf
+python scripts/compose_report.py --from-report "output/客户结构/deliveries/<版本>/report.json" --out-dir 组合洞察
+```
+
+`--review-snapshot` 按当前分析版本重开确认单：保留原主体、证据和已提交的确认记录；分析规则或产品目录变更时不覆盖旧表单。只复算共性及待补事项，不自动请求接口。
+`--publish-snapshot` 对基础快照按可证实的发现选题；对专题快照只读取本批归档及已确认范围。最后一次只给一家企业补页不会把整批分母缩成 1；不同截点、统计期或另一分支不合并。
+
+深查与离线重编交付多维度 B2B 客户画像与业务识别报告。跨行业整合十板块企业数据（工商照面、企业实力与资质规模、组织与对外投资、招聘与人才、专利与知识产权、商标与品牌、官网与推广触达、招投标与供应链、进出口外贸、制造工厂与渠道电商）：
+- **逐企业务识别与两两相似度**：整合工商、标签、简介、渠道/网店/外贸/工厂产品、软著/专利/商标明细、招聘职责与中标标的，支持跨行业词库与开放业务词提取，只做名单内相似度，不再单列贵公司业务对照；
+- **多板块画像与客群建模**：输出十板块特征覆盖全景、企业实力与生命周期画像（成立年限、规模四档、人员规模、人民币注册资本、经营角色与科技/规上资质）、多板块特征重要度排序（Gini 区分度权重）、按业务模式划分的多维客群（生产制造、贸易流通、技术研发，小样本单列）及业务识别召回率与客群相似度得分验证；当名单在规模、年限、资本与资质等维度高度同质时，不强行划分客群，改为输出同质性说明与业务赛道差异。报告按“主要结论 → 分析 → 建议与验证路径”组织；图表按问题选用横向条形、热力图、构成图、环形图、雷达图或散点图，同一数据不重复画。详见 [企业多板块数据调研与多维度B2B客户画像建模规范](references/board-data-modeling.md)。
+
+分析流程参考 [data-analysis-skills](https://github.com/cabbage2000-lab/data-analysis-skills) 的先看数据质量、再做可比分析、结论先行和处理可追溯。沿用本 Skill 的离线 HTML、原证据及字段权限；不安装参考项目，不引入 CDN 或未经授权的基准。
+
+`--from-report` 只读一份已归档的基础或深查 JSON，校验批次和范围。同一冻结材料的主体、取数时间、证据与覆盖不变，不拼接其他文件。完整生成后才出现新目录，已有目录不覆盖；`--markdown-only` 只写 JSON 和 Markdown。若只是重排已经冻结的结论，用 `render_report.py`，不要重编。
+
+任意行业的基础或深查报告均可通过 `--from-report` 生成正式研究稿（当业务为“给注塑厂供应改性塑料”且有材料与工艺对照时，还会额外展开材料系列与经营环节专项交叉）。Excel 逐企保留业务特征、多板块指标、客群归属和来源证据。不改写原快照，不追加取数。
+也可首轮提供 `--business '为制造企业提供工业视觉质检设备'`，用 `--dry-run` 输出无上游数据的交付框架。`--name-column`、`--credit-column` 可指定表头；多工作表必须指定 `--sheet`。`--local-column '渠道来源'` 等选项可重复，只将所选列留在本机，未选列不会进入工作数据。用户显式授权额外建模文件时，确认单 `files` 中的每个路径还必须通过 `--allow-model-file <实际文件>` 授权。
+
+表单可以逐行消歧、保留未知、跳过专题、自定义客群、只在已有快照上建模。若修改了业务线或目标，先返回与新口径绑定的表单，不直接执行旧的深查选择。分类/回归没有独立、可核实的历史目标时不运行；不从企业观测到的共同特征推出购买意向。
+
+## 文件与恢复
+
+以下路径均为本机批次目录；远端仓库不包含 `output/`，不作为远端可访问链接。
+
+- `output/<批次>/forms/<版本>/review.html`：离线交互表单，下载 JSON 后提交；不能给另一个批次使用。
+- `output/<批次>/deliveries/<版本>/report.html`：可交互报告，关闭 JavaScript 仍有静态图；`report.xlsx` 支持筛选、按主体和证据号复核；`report.md`、`report.json` 便于归档和系统复用。可另加 `--pdf`。
+- **新批次**：保留 `output/<批次>/.state/` 整目录，其中有名单、冻结计划、进度、结果及 Skill 私有查询账本 `portrait-queries.sqlite3`。账本和连接配置及产品目录绑定；不匹配时禁止续查，之前的归档仍可离线使用。同一提交已交付时直接读原交付；派发后未能确认结果的查询标记为 `billing_unknown`，同一账本范围内不重发。不要换批次、换连接或删账本来绕过未知计费。
+- **旧批次**：原报表可打开、离线查看或从 `report.json` 重编；旧任务、快照与服务端账本不迁移，不继续补查。升级后用新批次开始新任务。文件损坏时可从已归档 JSON 用 `python scripts/render_report.py --help` 所示独立命令重渲染，不要重新取数恢复页面。
+- `--output`、`--report-output` 可指定本批次内的自定义路径，不覆盖已有其他交付。默认明确按版本归档，不能将报告写到 `/tmp`。
+- `seed_operating_brief.py` 仅用于离线复算 **2024-01 至 2025-12 的对公存款全正样本固定对照**：`python scripts/seed_operating_brief.py --input output/<批次>/deliveries/<版本>/report.json --output-dir output/<批次>/经营简报-v1 --positive-seeds`。需用户确认，且三条旧规则都满足拆分复核门槛才会导出。正常的新名单分析**不调用**该脚本，不继承其规则、行业或年份。
+
+## 源码仓库自测（不访问旷湖）
+
+以下测试与 `tests/` 仅在本机源码仓库运行，不随 Skill 远端发布；示例命令中的 `output/` 路径也仅本地可用。
+
+```sh
+python -m unittest discover -s tests -v
+python scripts/modeling.py --self-check         # 固定种子的合成数据，不是客户模型
+python tests/verify_delivered_bundle.py output/<批次>/deliveries/<版本>/report.json output/<批次>/deliveries/<版本>/report.xlsx
+```
+
+分母回归用 8 行合成名单，6 行映射到 5 家独立企业；专题确认 3 家，1 家有记录、1 家真实为零、1 家查询失败。工作簿须能分别复算 **覆盖 2/3、已知命中 1/2、全名单已证实 1/5**。失败的企业不能从适用分母消失。`quality_report.coverage_pct` 是报告章节填充率，不是客户数据覆盖率或模型准确率。
+
+新增专题回归见 `tests/test_new_topic_metrics.py`：覆盖 4 个专题、6 个产品、官网/关联域名拆分、七类法律记录独立、真实零与未知分离，以及累计总数不借用确认期间。
+
+[使用流程](SKILL.md) · [十板块数据与多维建模](references/board-data-modeling.md) · [接口与专题](references/api_reference.md) · [画像口径](references/analysis.md) · [模型与验证](references/models.md) · [报告与工作簿](references/report-output.md)

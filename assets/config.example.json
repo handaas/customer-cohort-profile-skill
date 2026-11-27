@@ -1,0 +1,45 @@
+{
+  "_comment": "客户群体画像 Skill 的连接样例。复制为 config.json 后修改；config.json 不应提交。MCP 只查询；名单与批次账本由 Skill 管理。Skill 不读取 .env 内容。",
+  "transport": "auto",
+  "http": {
+    "_comment": "优先用环境变量 CUSTOMER_COHORT_PROFILE_MCP_URL / CUSTOMER_COHORT_PROFILE_MCP_TOKEN；不要用 URL 查询串携带令牌。",
+    "url": "",
+    "token": "",
+    "timeout_seconds": 60,
+    "connect_timeout_seconds": 20,
+    "allow_insecure_http": false
+  },
+  "stdio": {
+    "_comment": "stdio 由 scripts/mcp_server_wrapper.py 启动；HANDAAS_UNIFIED_ENV 只作为文件名交给子进程，Skill 不打开它。未设置时由 wrapper 在本地 MCP 仓库注册表中回退。",
+    "server_path": "",
+    "server_root": "",
+    "python": "",
+    "wrapper_path": "",
+    "unified_env": "",
+    "integrator_id": ""
+  },
+  "poll": {
+    "_comment": "Skill 在本地轮询阶段进度；轮询本身不访问 MCP。",
+    "interval_seconds": 1.0,
+    "timeout_seconds": 900
+  },
+  "_environment": {
+    "_comment": "以下环境变量与同名配置字段等价，环境变量优先；本地 stdio 子进程只原样转发部署端 PORTRAIT_* 非密钥配置，不继承 HTTP 令牌或其他服务凭证。",
+    "CUSTOMER_COHORT_PROFILE_CONFIG": "可选：配置文件路径",
+    "CUSTOMER_COHORT_PROFILE_MCP_TRANSPORT": "auto | http | stdio",
+    "CUSTOMER_COHORT_PROFILE_MCP_URL": "HTTP streamable MCP 绝对地址，例如 https://host/mcp",
+    "CUSTOMER_COHORT_PROFILE_MCP_TOKEN": "HTTP Bearer 访问令牌，仅放在请求头",
+    "CUSTOMER_COHORT_PROFILE_MCP_TIMEOUT": "单次工具调用超时秒数",
+    "CUSTOMER_COHORT_PROFILE_MCP_CONNECT_TIMEOUT": "MCP 会话初始化超时秒数",
+    "CUSTOMER_COHORT_PROFILE_MCP_SERVER_PATH": "本地 server/mcp_server.py 的绝对路径",
+    "HANDAAS_MCP_SERVER_ROOT": "handaas-mcp-server 仓库根目录（本地 stdio 回退定位）",
+    "CUSTOMER_COHORT_PROFILE_MCP_PYTHON": "服务端解释器覆盖，例如 .../customer-cohort-profile-mcp-server/mcp_env/bin/python（只用于启动，不转发）",
+    "HANDAAS_MCP_PYTHON": "服务端解释器覆盖的通用回退名（只用于启动，不转发）",
+    "CUSTOMER_COHORT_PROFILE_MCP_WRAPPER": "可选：scripts/mcp_server_wrapper.py 路径覆盖",
+    "HANDAAS_UNIFIED_ENV": "显式凭证包文件名，仅在服务端子进程中读取",
+    "HANDAAS_INTEGRATOR_ID": "24 位十六进制对接器 ID",
+    "PORTRAIT_LIVE": "0/1；本地 stdio 子进程原样转发，由部署端控制真实上游",
+    "CUSTOMER_COHORT_PROFILE_POLL_INTERVAL_SECONDS": "运行轮询间隔秒数",
+    "CUSTOMER_COHORT_PROFILE_POLL_TIMEOUT_SECONDS": "单次本地阶段轮询上限秒数"
+  }
+}
