@@ -26,8 +26,6 @@ TRADE_DETAIL = '66c9a953268e9d7292c1a928'
 TRADE_REGION = '66aa4eac4bb1f40b86c46ea0'
 TRADE_TREND = '66aa4eac4bb1f40b86c46eab'
 ESTORE_OVERVIEW = '66d5b7df537c3f61d646c327'
-ESTORE_SHOPS = '684ad781d4819127431fa004'
-ESTORE_SALES = '684ad781d4819127431f9ff8'
 SOFTWARE = '66b338e274bf098447db7ed0'
 STANDARD = '66bf124bf134a4c21b4fc38f'
 CERT = '66a2515d95054069ad854d06'
@@ -83,9 +81,6 @@ OPTIONAL_MODULES = (
     ('operations-estore', '电商与平台经营', (
         (ESTORE_OVERVIEW, 'domesticEshopPlatformList', '国内平台', '平台快照；不是任意月份开店清单'),
         (ESTORE_OVERVIEW, 'foreignEshopPlatformList', '国外平台', '平台快照；不是出口订单'),
-        (ESTORE_SHOPS, 'shopList.platform', '店铺平台', '同月店铺集合；缺店铺月不补 0'),
-        (ESTORE_SHOPS, 'shopList.shopId', '店铺键', '平台+店铺+月份才是同一店铺'),
-        (ESTORE_SALES, 'shopSalesAmountSumMth', '店铺月销售额', '单位万元；只覆盖店铺，不是企业营收'),
     )),
     ('operations-technology-extra', '技术与资质', (
         (SOFTWARE, 'resultList.srSoftwareName', '软件名称', '软著登记；不代表已对外销售'),

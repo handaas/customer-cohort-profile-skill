@@ -8,7 +8,7 @@
 python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt && python scripts/install_charts.py
 ```
 
-配置本 Skill 专属的 `CUSTOMER_COHORT_PROFILE_MCP_URL` 与 `CUSTOMER_COHORT_PROFILE_MCP_TOKEN`（至少 32 位随机字符，只放在客户端密钥设置或受控环境变量中，不写入 URL、仓库、日志或聊天；泄露后立即轮换）。先运行 `python scripts/mcp_client.py ping` 核对 46 个查询工具，再提交业务确认单并加 `--live` 执行真实查询；`--dry-run` 只做本地预检，`--live` 才会按已确认范围发起可能计费的单项查询。令牌由你保管，请勿泄露。
+配置本 Skill 专属的 `CUSTOMER_COHORT_PROFILE_MCP_URL` 与 `CUSTOMER_COHORT_PROFILE_MCP_TOKEN`（至少 32 位随机字符，只放在客户端密钥设置或受控环境变量中，不写入 URL、仓库、日志或聊天；泄露后立即轮换）。先运行 `python scripts/mcp_client.py ping` 核对 44 个查询工具，再提交业务确认单并加 `--live` 执行真实查询；`--dry-run` 只做本地预检，`--live` 才会按已确认范围发起可能计费的单项查询。令牌由你保管，请勿泄露。
 
 ## 运行环境
 
@@ -27,7 +27,7 @@ python scripts/validate_config.py --allow-placeholders
 
 ## MCP：只负责查数，凭证留在服务进程
 
-本 Skill 连接新版「企业客户画像洞察 MCP」。MCP 只提供 46 个 `portrait_query_*` 查询工具，每次查一个数据产品的一页；名单、确权计划、进度、证据和报告都由 Skill 在本机管理。不支持旧版七个工作流工具。
+本 Skill 连接新版「企业客户画像洞察 MCP」。MCP 只提供 44 个 `portrait_query_*` 查询工具，每次查一个数据产品的一页；名单、确权计划、进度、证据和报告都由 Skill 在本机管理。不支持旧版七个工作流工具。
 
 专用 Streamable HTTP 配置：`CUSTOMER_COHORT_PROFILE_MCP_URL`、`CUSTOMER_COHORT_PROFILE_MCP_TOKEN`。不要将令牌写进 URL，也不复用其他服务的令牌。
 
@@ -38,11 +38,11 @@ export HANDAAS_MCP_SERVER_ROOT="$(cd ../../handaas-mcp-server && pwd)"
 export HANDAAS_UNIFIED_ENV="$HANDAAS_MCP_SERVER_ROOT/customer-cohort-profile-mcp-server/.env"
 export CUSTOMER_COHORT_PROFILE_MCP_PYTHON="$HANDAAS_MCP_SERVER_ROOT/customer-cohort-profile-mcp-server/mcp_env/bin/python"
 PORTRAIT_LIVE=0 python scripts/mcp_client.py ping  # 仅验证工具清单，不访问旷湖
-# 获得真实取数授权后，本地开启服务侧查询；实际执行仍须提交确认单并加 --live
-# export PORTRAIT_LIVE=1
+# 新版服务缺省即开启真实上游查询（仅旧配置显式设 PORTRAIT_LIVE=0 时禁用）；实际执行仍须提交确认单并加 --live
+# unset PORTRAIT_LIVE
 ```
 
-`HANDAAS_UNIFIED_ENV` 由服务包装器在子进程内读取；它必须是一整组与目标对接器匹配的配置。使用非默认对接器时，将 `HANDAAS_INTEGRATOR_ID` 设为对应的对接器 ID。私密环境不要共享 `output/`、数据库、确认单或快照。每次查询可能计费；`--live` 允许在已确认的企业、专题、期间和调用上限内访问旷湖。服务还须开启 `PORTRAIT_LIVE=1`。先以合成数据离线验证，不能把 `ping` 当成已验证接口授权或有数据。
+`HANDAAS_UNIFIED_ENV` 由服务包装器在子进程内读取；它必须是一整组与目标对接器匹配的配置。使用非默认对接器时，将 `HANDAAS_INTEGRATOR_ID` 设为对应的对接器 ID。私密环境不要共享 `output/`、数据库、确认单或快照。每次查询可能计费；`--live` 允许在已确认的企业、专题、期间和调用上限内访问旷湖。新版服务缺省允许真实查询；若旧 `.env` 或进程环境显式保留了 `PORTRAIT_LIVE=0`，须删除该设置或设为 `1`。先以合成数据离线验证，不能把 `ping` 当成已验证接口授权或有数据。
 
 ## 从名单到交付
 

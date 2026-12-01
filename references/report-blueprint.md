@@ -74,7 +74,7 @@
 |---|---|---|
 | 制造与交付：交付相近产品，是否共用工艺？ | 以工厂产品类目对照工艺、代工模式、设备、打样/检验记录；用产品 × 工艺矩阵查跨行业成员。 | 有工厂档案与只有销售标签分开；设备数、厂房面积不推出产能、利用率或购置意图。 |
 | 渠道、品牌与连锁：产品企业、渠道经营者与品牌关联企业如何区分？ | 渠道类型、贸易模式、服务品牌与已收录平台/门店对照；有品牌键才连接品牌区域分布。 | 餐饮品牌的店数不等于某法人自营店数；未披露门店性质，不算直营/加盟占比。 |
-| 电商与平台：同一种产品的可观察销售路径有何差异？ | 比较国内外平台及同月店铺集合；同企业、同月内按平台和店铺去重，再汇总有金额且同单位的店铺。跨月只比较固定、可比的覆盖店铺。 | 缺店铺月不补零；不完整时标明覆盖店铺数和缺口，不报全企业月值。店铺销售不是向用户采购额。 |
+| 电商与平台：客户在哪些平台留下开店记录？ | 比较国内外平台覆盖；平台快照不是任意月份开店清单。 | 不把平台数当销售额；不推断全渠道营收。 |
 | 项目与历史采购：是采购方、参与方，还是有中标记录？ | 按角色、公告类型、标的和项目键归并，展示已核实的共同下游；有采购明细再对照采购产品方向。 | 同一项目的多次公告不算多个项目；没有可靠项目键只计公告。公告不等于成交，项目金额不等于企业收入或回款。 |
 | 外贸与市场方式：哪些货品、买方和目的市场在历史记录中相连？ | 用贸易明细的日期、货品、买方、目的地和贸易术语看组合；另列有口径的地区或年度聚合。 | 海关备案/信用不是已发货记录；明细无金额，不计算明细出口额；地区累计金额不能拆成某年金额。 |
 | 线上窗口与市场参与：企业公开展示什么、通过什么场合出现？ | 对照官网产品/解决方案/案例/招商/英文模块、推广来源与关键词、已发生的参展主题和关联 APP 类别；证据能连到同一企业才写共现。 | 不由模块或推广链接推内部技术栈、流量、广告费或获客效果。历史参展不代表下次参展安排。 |
@@ -106,7 +106,7 @@
 2. **这批实际查过吗？** 看冻结快照、获准的主体与期间、逐主体/产品的 `coverage`；推荐、路由存在、确认范围都不是已经取得数据。已有空返回也要如实记载，不因设计了一个模块就补发请求。
 3. **这个字段可用于结论吗？** 落到 `subject_id + product_id + source_field`，核对 `evidence` 中的原值、状态、业务日期及是否截断，再算独立可判家数。产品 `covered` 不能为某个缺失的字段背书。下列均是可分析的内容，不代表本批有效；本批实例见第七节。
 
-### 现有：46 个已列入画像路由的产品
+### 现有：44 个已列入画像路由的产品
 
 **身份、业务、体量与机构布局**
 
@@ -139,8 +139,6 @@
 | 品牌关联 | [企业旗下餐饮品牌门店 · `66f3d8bf64bd2be52d68a0e9`](../../../handaas-mcp-catalog/docs/products/66f3d8bf64bd2be52d68a0e9.md) | `storeList.brandId` 是下游品牌键；`storeList.brandStoreCityStats`、`storeList.brandStoreProvinceStats` 各只返回前十条，未列地区不记零。 |
 | 品牌布局 | [餐饮品牌门店统计 · `66f3d8c064bd2be52d68a159`](../../../handaas-mcp-catalog/docs/products/66f3d8c064bd2be52d68a159.md) | 只用父记录品牌键作 `matchKeyword`，按 `cityStatsList.count` 等查品牌分布；同品牌不随多个关联法人重复相加，快照不是历史同期。 |
 | 平台覆盖 | [企业国内外网店概况 · `66d5b7df537c3f61d646c327`](../../../handaas-mcp-catalog/docs/products/66d5b7df537c3f61d646c327.md) | `domesticEshopPlatformList`、`foreignEshopPlatformList` 是快照所列平台，不是任意月份的开店清单。 |
-| 店铺月集合 | [企业店铺明细 · `684ad781d4819127431fa004`](../../../handaas-mcp-catalog/docs/products/684ad781d4819127431fa004.md) | 按 `statsMonth`（YYYYMM）取同企业的 `shopList.platform`、`shopList.shopId`、`shopList.statsMonth`，只代表该月已收录店铺。 |
-| 店铺月值 | [店铺月销售情况 · `684ad781d4819127431f9ff8`](../../../handaas-mcp-catalog/docs/products/684ad781d4819127431f9ff8.md) | 同源 `platform` + `shopId` + `statsMonth` 对应 `shopSalesAmountSumMth`（万元）；不猜父键、不扩月份，不把覆盖店铺月销叫全企业收入。 |
 | 项目角色 | [企业招投标信息 · `66bf124bf134a4c21b4fc2fa`](../../../handaas-mcp-catalog/docs/products/66bf124bf134a4c21b4fc2fa.md) | `resultList.role`、`resultList.infoType`、`resultList.subjectMatterList`、`resultList.publishDate`、`resultList.biddingId`；公告发布时间并非合同日期，中标并非已回款。 |
 | 公开合作 | [企业经营关系图谱 · `66bf124bf134a4c21b4fc30b`](../../../handaas-mcp-catalog/docs/products/66bf124bf134a4c21b4fc30b.md) | 用 `biddingCustomers.customId`、`biddingSuppliers.nameId` 及公告键区分上下游；累计关系与公告可能同源，不作两份独立证据。 |
 | 建筑项目 | [建筑工程项目明细 · `66aba795520b164ce252e5e7`](../../../handaas-mcp-catalog/docs/products/66aba795520b164ce252e5e7.md) | `resultList._id`、`resultList.projectType`、`resultList.region` 定项目与地区；总投资不当参与企业收入。 |

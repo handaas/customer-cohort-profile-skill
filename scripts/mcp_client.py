@@ -692,6 +692,7 @@ _QUERY_ERRORS = {
     "upstream_unavailable": "上游未接通或拒绝服务；本次未取得结果。",
     "upstream_denied": "上游拒绝访问；请检查产品订阅与权限。",
     "upstream_rejected": "上游拒绝了本次查询。",
+    "internal_error": "查询端发生内部错误且结果未能确认；不得自动重发。",
     "billing_unknown": "查询结果或计费状态未能确认；不得自动重发。",
 }
 
@@ -722,9 +723,39 @@ def _extract_result(value: Any) -> dict[str, Any]:
     return payload
 
 
+def _extract_http_status(exc: BaseException) -> int | None:
+    """Walk ExceptionGroup/cause chains to locate an HTTP status code safely."""
+    seen: set[int] = set()
+
+    def walk(item: BaseException) -> int | None:
+        marker = id(item)
+        if marker in seen:
+            return None
+        seen.add(marker)
+        response = getattr(item, "response", None)
+        status = getattr(response, "status_code", None)
+        if isinstance(status, int):
+            return status
+        children = getattr(item, "exceptions", None)
+        if isinstance(children, (list, tuple)):
+            for child in children:
+                if isinstance(child, BaseException):
+                    found = walk(child)
+                    if found is not None:
+                        return found
+        for attr in ("__cause__", "__context__"):
+            child = getattr(item, attr, None)
+            if isinstance(child, BaseException) and child is not item:
+                found = walk(child)
+                if found is not None:
+                    return found
+        return None
+
+    return walk(exc)
+
+
 def _safe_transport_message(exc: BaseException, settings: ConnectionSettings) -> str:
-    response = getattr(exc, "response", None)
-    status = getattr(response, "status_code", None)
+    status = _extract_http_status(exc)
     if isinstance(status, int):
         if status == 401:
             return "MCP HTTP 认证失败（401）；请检查访问令牌与端点配置。"
@@ -1005,6 +1036,9 @@ async def connect(config: Any = None) -> AsyncIterator[MCPClient]:
         public = unwrap_public_error(exc)
         if isinstance(public, SkillError):
             raise public from None
+        status = _extract_http_status(exc)
+        if isinstance(status, int):
+            raise ConfigError(_safe_transport_message(exc, settings)) from None
         raise ConfigError("MCP 会话初始化失败；请检查服务状态与配置。") from None
     body_error: BaseException | None = None
     try:

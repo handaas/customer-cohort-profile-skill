@@ -10,7 +10,7 @@ from portfolio_business_similarity import build_business_similarity
 from portfolio_brief import build_brief
 from portfolio_facts import FACE, INDUSTRY, PRODUCT, SIZE, TAGS, PortfolioFacts, panel
 from portfolio_operations import (ANOMALY, CERT, CHANNEL, ESTORE_OVERVIEW,
-                                  ESTORE_SALES, ESTORE_SHOPS, FACTORY,
+                                  FACTORY,
                                   FACTORY_PRODUCTS, HIRING, LEGAL, PATENT,
                                   PROJECTS, PROMOTION, SITE, SOCIAL, SOFTWARE,
                                   STANDARD, TRADE_DETAIL, TRADE_REGION,
@@ -270,8 +270,7 @@ def _board_coverage_panel(ctx):
         (FACTORY, 'companyTechnicList'), (FACTORY, 'factoryTypeList'),
         (FACTORY_PRODUCTS, 'productCategoriesStatInfo'), (CHANNEL, 'channelTypeList'),
         (CHANNEL, 'productList'), (ESTORE_OVERVIEW, 'domesticEshopPlatformList'),
-        (ESTORE_OVERVIEW, 'foreignEshopPlatformList'), (ESTORE_SHOPS, 'shopList.shopId'),
-        (ESTORE_SALES, 'shopSalesAmountSumMth'), (FOOD_STORE, 'storeList.brandId'),
+        (ESTORE_OVERVIEW, 'foreignEshopPlatformList'), (FOOD_STORE, 'storeList.brandId'),
         (OFFICE_STATS, 'cityCount'),
     ))
 
@@ -296,8 +295,7 @@ def _board_coverage_panel(ctx):
         ('进出口与跨境外贸数据', trade_hits, trade_src, '海关外贸商品明细、目的国/订单地区、历年出口趋势',
          (TRADE_DETAIL, TRADE_REGION, TRADE_TREND, TRADE_OVERVIEW)),
         ('制造、渠道与电商空间', mfg_hits, mfg_src, '工厂工艺与设备、销售渠道类型、国内外电商平台与办公空间',
-         (FACTORY, FACTORY_PRODUCTS, CHANNEL, ESTORE_OVERVIEW, ESTORE_SHOPS,
-          ESTORE_SALES, FOOD_STORE, OFFICE_STATS)),
+         (FACTORY, FACTORY_PRODUCTS, CHANNEL, ESTORE_OVERVIEW, FOOD_STORE, OFFICE_STATS)),
     )
 
     rows = []

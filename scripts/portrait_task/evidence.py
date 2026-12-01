@@ -72,12 +72,6 @@ _QUALITY_FLAGS = {
 # below.  Everything else keeps ``none`` (source strings may still carry a
 # unit suffix, which is preserved verbatim).
 _UNIT_HINTS_BY_PRODUCT_NAME: Dict[str, Dict[str, str]] = {
-    "店铺月销售情况": {
-        "shopSalesAmountSumMth": "万元",
-        "shopSalesVolumeSumMth": "万件",
-        "shopSalesAmountSumMthYoy": "%",
-        "shopSalesVolumeSumMthYoy": "%",
-    },
     "企业外贸订单地区": {"amount": "美元", "weight": "千克"},
     "企业外贸出口趋势": {"amount": "美元"},
     "建筑工程项目明细": {"totalInvestment": "元"},

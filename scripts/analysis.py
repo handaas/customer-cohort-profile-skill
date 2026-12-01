@@ -3004,21 +3004,6 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
         _spec("domestic_products", "国内商品数", "sum", ["domesticEshopProductCount"], "当前快照计数。", unit="个"),
         _spec("foreign_products", "海外商品数", "sum", ["foreignEshopProductCount"], "当前快照计数。", unit="个"),
     ],
-    "企业店铺明细": [
-        _spec("shop_count", "店铺数", "count_distinct", ["shopList.shopId", "shopId"], "按平台+店铺ID去重；仅该月已收录。", unit="个"),
-        _spec("shop_platform", "平台", "top", ["shopList.platform", "platform"], "平台原文。"),
-        _spec("shop_months", "店铺月份", "months", ["shopList.statsMonth", "statsMonth"], "仅该月已收录店铺集合。"),
-        _spec("shop_score", "店铺评分", "latest", ["score"], "当前快照评分。"),
-        _spec("shop_level", "店铺等级", "latest", ["level"], "当前快照等级。"),
-    ],
-    "店铺月销售情况": [
-        _spec("sales_months", "销售月份", "months", [], "按接口 statsMonth；仅已取得月份。"),
-        _spec("sales_amount", "店铺销售额", "sum", ["shopSalesAmountSumMth"], "来源单位万元；仅接口覆盖的可比店铺，不是企业总营收。"),
-        _spec("sales_volume", "店铺销量", "sum", ["shopSalesVolumeSumMth"], "来源单位万件；仅接口覆盖的可比店铺。"),
-        _spec("sales_yoy", "销售额同比", "latest", ["shopSalesAmountSumMthYoy"], "来源字段单位%；仅可比店铺。"),
-        _spec("volume_yoy", "销量同比", "latest", ["shopSalesVolumeSumMthYoy"], "来源字段单位%；仅可比店铺。"),
-        _spec("shop_id_count", "店铺ID数", "count_distinct", ["shopId"], "同一 platform+shopId 才算同一店铺。", unit="个"),
-    ],
     "软著明细": [
         _spec("software_count", "软著登记数", "count_distinct", ["resultList.srRegisterNum", "srRegisterNum"], "登记号去重；软著不等于对外销售。", unit="个"),
         _spec("software_names", "软件名称", "top", ["resultList.srSoftwareName", "srSoftwareName"], "软件名称原文。"),

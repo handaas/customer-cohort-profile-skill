@@ -2,9 +2,9 @@
 """Validate customer cohort profile MCP connection settings without secrets.
 
 Static validation never opens a socket and never reads ``.env`` contents.
-``--ping`` additionally opens one MCP session, lists tools and requires the
-known seven-tool contract; it does not call a business tool or dispatch an
-upstream query.
+``--ping`` additionally opens one MCP session, lists tools and verifies the
+44 fixed-product ``portrait_query_*`` contract; it does not call a business
+tool or dispatch an upstream query.
 
 Examples::
 
@@ -73,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--ping",
         action="store_true",
-        help="Open one MCP session and verify exactly the seven expected tools.",
+        help="Open one MCP session and verify the 44 expected query tools.",
     )
     parser.add_argument(
         "--timeout",

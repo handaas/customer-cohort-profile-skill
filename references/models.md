@@ -174,45 +174,6 @@ report["core_analysis"]["models"] = models
 - 文件目标：`"source":"file_column"`，加 `"file":"crm"`；特征用同一 `files` 配置。
 - 目标列不得同时作为特征（包括改名后的同一源列）；发现即 `未运行`。
 
-### 4.5 MCP 可比店铺历史目标（固定店铺、向前月份）
-
-```json
-{
-  "target": {
-    "source": "mcp_estore_sales",
-    "authorized": true,
-    "kind": "numeric",
-    "definition": "冻结店铺集合的次月店铺销售额合计（仅接口覆盖的可比店铺）",
-    "unit": "万元",
-    "feature_month": "2025-04",
-    "target_month": "2025-05",
-    "coverage_month": "2025-04",
-    "feature_as_of": "2025-05-01T00:00:00Z",
-    "product_id": "684ad781d4819127431f9ff8",
-    "shop_list_product_id": "684ad781d4819127431fa004",
-    "sales_field": "shopSalesAmountSumMth",
-    "yoy_field": "shopSalesAmountSumMthYoy",
-    "platform_field": "platform",
-    "shop_id_field": "shopId",
-    "min_shops_per_subject": 1
-  }
-}
-```
-
-语义（代码逐条执行）：
-
-1. `coverage_month` 必须等于 `feature_month`。店铺集合只从该月**企业店铺明细**证据冻结；不用目标月或当前店铺补集。
-2. 特征只取 `feature_month` 的店铺销售，且每条证据 `acquired_at ≤ feature_as_of`。`feature_as_of` 必须不早于特征月结束、且不晚于目标月开始；晚取得的历史快照不能当作当时已知特征。
-3. 目标只取 `target_month` 的同一冻结店铺。目标记录必须在目标月结束后取得；目标月缺报的店铺使该主体目标未知，绝不用当前月或相邻月替代、也不把缺报填 0。
-4. 冻结店铺中任一店缺特征月或目标月可判读销售 → 该主体目标未知（`target_shop_month_missing` / `feature_shop_month_missing`）。
-5. `target_month` 必须是已结束的历史月份且严格晚于 `feature_month`；否则 `未运行`。
-6. 单位固定“万元”，不做静默换算；单位缺失的销售记录不参与。
-7. 自动特征（均来自 `feature_month`）：`sales_current_month`、`shop_count`、`avg_shop_sales`、`max_shop_sales`、`platform_count`、`sales_yoy_mean`、`sales_concentration`。也可叠加经授权的本地/证据特征，但必须写 `features.as_of` 并早于目标月开始。
-8. `kind="binary_increase"` 时标签为 `目标月合计 > 特征月合计`（严格大于）；相等算未增长。
-9. 该目标只描述**接口覆盖的可比店铺**，不是企业总营收、市场转化率或客户向用户采购额。
-
-报告中的 `target` 摘要会保留 `feature_month/target_month/coverage_month/feature_as_of/store_coverage/point_in_time/coverage`，便于复核。
-
 ### 4.6 切分
 
 ```json

@@ -205,7 +205,7 @@ ignored_subject_ids[]`
 `not_applicable`、`not_queried`、`truncated`、`error`。`truncated` 只用于
 “已观察但不完整”的候选，不能充当完整计数或“无该项”反例。
 
-覆盖产品：46 个产品中实际被选择或有证据/覆盖的产品；`PRODUCT_SPECS` 为每个有
+覆盖产品：44 个产品中实际被选择或有证据/覆盖的产品；`PRODUCT_SPECS` 为每个有
 业务意义的产品定义 1–18 个指标，按产品名匹配（见下文清单）。没有 spec 的产品
 仍至少有 `专题覆盖` 与 `记录条数` 行，不会消失。
 
@@ -269,14 +269,14 @@ as_of, period, dry_run, section_fill_rate`
 
 ## 3. 专题产品与指标覆盖
 
-按 `assets/product-routes.json` 的 46 个产品名定义：
+按 `assets/product-routes.json` 的 44 个产品名定义：
 
 - 基础：工商照面、企业标签、企业指标、关键词查询企业、企业行业（国标）、
   企业产品标签、企业简介
 - 经营：工厂信息、工厂产品统计、企业渠道信息、企业招投标信息、
   企业经营关系图谱、建筑工程项目明细、建筑业项目合同信息、企业外贸数据明细、
   企业外贸订单地区、企业外贸出口趋势、企业旗下餐饮品牌门店、餐饮品牌门店统计、
-  企业国内外网店概况、企业店铺明细、店铺月销售情况、软著明细、专利统计、
+  企业国内外网店概况、软著明细、专利统计、
   行业标准信息、资质证书明细
 - 横向：办公地址统计、办公地址明细、企业所属总公司查询、分支机构、
   企业经营规模、工商年报、社保信息、招聘明细、经营实力、融资信息、
@@ -433,33 +433,32 @@ EVIDENCE += [
 主题选择与证据/覆盖。这里是 `A=3, K=2, H=1` 的关键：
 
 ```python
-SHOP_PID = "684ad781d4819127431f9ff8"   # 店铺月销售情况
-LIST_PID = "684ad781d4819127431fa004"   # 企业店铺明细
+INVEST_PID = "669e5ee54efb02e6f96c7c9c"   # 对外投资
 META = {
-    "run_key": "fixture", "business": "电商代运营服务", "goal": "识别可复用的店铺运营客群",
+    "run_key": "fixture", "business": "企业服务", "goal": "识别有对外投资记录的客群",
     "mode": "live", "stage": "final", "snapshot_id": "snap_fixture",
     "generated_at": "2026-07-20T00:00:00Z",
     "period": {"start_month": "2025-04", "end_month": "2025-04", "observation_cutoff": "2025-06-30", "max_months_per_entity": 1},
-    "selections": [{"topic": "estore", "cohort_key": "电商经营客群",
+    "selections": [{"topic": "investment", "cohort_key": "投资布局客群",
                     "subject_ids": ["subj_a", "subj_b", "subj_c"],
-                    "product_ids": [LIST_PID, SHOP_PID]}],
+                    "product_ids": [INVEST_PID]}],
     "user_groups": [], "complete": True, "run_history": [], "models": {"task": "none"},
 }
 EVIDENCE += [
-    {"evidence_id": "ev_a_sales", "entity_id": "subj_a", "subject_id": "subj_a", "product_id": SHOP_PID, "topic": "estore",
-     "source_field": "shopSalesAmountSumMth", "source_record_id": "shop_1:2025-04", "display_value": "12.5",
-     "raw_value": 12.5, "numeric_value": 12.5, "unit": "万元", "business_time": {"granularity": "month", "value": "2025-04"},
+    {"evidence_id": "ev_a_invest", "entity_id": "subj_a", "subject_id": "subj_a", "product_id": INVEST_PID, "topic": "investment",
+     "source_field": "resultList.ratio", "source_record_id": "invest_1", "display_value": "12.5",
+     "raw_value": 12.5, "numeric_value": 12.5, "unit": "%", "business_time": {"granularity": "unknown"},
      "acquired_at": "2026-07-20T00:00:00Z", "status": "observed"},
-    {"evidence_id": "ev_b_sales", "entity_id": "subj_b", "subject_id": "subj_b", "product_id": SHOP_PID, "topic": "estore",
-     "source_field": "shopSalesAmountSumMth", "source_record_id": "shop_2:2025-04", "display_value": "0",
-     "raw_value": 0, "numeric_value": 0, "unit": "万元", "business_time": {"granularity": "month", "value": "2025-04"},
+    {"evidence_id": "ev_b_invest", "entity_id": "subj_b", "subject_id": "subj_b", "product_id": INVEST_PID, "topic": "investment",
+     "source_field": "resultList.ratio", "source_record_id": "invest_2", "display_value": "0",
+     "raw_value": 0, "numeric_value": 0, "unit": "%", "business_time": {"granularity": "unknown"},
      "acquired_at": "2026-07-20T00:00:00Z", "status": "zero"},
 ]
 COVERAGE = [
-    {"coverage_id": "cov_a_sales", "subject_id": "subj_a", "product_id": SHOP_PID, "topic": "estore", "state": "covered", "record_count": 1, "denominator_eligible": True},
-    {"coverage_id": "cov_b_sales", "subject_id": "subj_b", "product_id": SHOP_PID, "topic": "estore", "state": "covered", "record_count": 1, "denominator_eligible": True},
+    {"coverage_id": "cov_a_invest", "subject_id": "subj_a", "product_id": INVEST_PID, "topic": "investment", "state": "covered", "record_count": 1, "denominator_eligible": True},
+    {"coverage_id": "cov_b_invest", "subject_id": "subj_b", "product_id": INVEST_PID, "topic": "investment", "state": "covered", "record_count": 1, "denominator_eligible": True},
     # 第三家明确选择、查询 error、无 evidence：仍留在 A；不进 K，也不当零。
-    {"coverage_id": "cov_c_sales", "subject_id": "subj_c", "product_id": SHOP_PID, "topic": "estore", "state": "error", "record_count": 0, "denominator_eligible": False,
+    {"coverage_id": "cov_c_invest", "subject_id": "subj_c", "product_id": INVEST_PID, "topic": "investment", "state": "error", "record_count": 0, "denominator_eligible": False,
      "reason": "fixture upstream_error"},
 ]
 VIEWS = {"identities": IDENTITIES, "candidates": CANDIDATES, "subjects": SUBJECTS, "evidence": EVIDENCE, "coverage": COVERAGE}
@@ -481,14 +480,14 @@ industry = next(r for r in core["distributions"]
 assert (industry["N"], industry["A"], industry["K"], industry["H"]) == (5, 5, 5, 4)
 
 topic = next(r for r in core["topics"]
-             if r["row_kind"] == "summary" and r["product_id"] == SHOP_PID
+             if r["row_kind"] == "summary" and r["product_id"] == INVEST_PID
              and r["cohort_key"] == "" and r["metric"] == "专题覆盖")
 assert (topic["N"], topic["A"], topic["K"], topic["H"]) == (5, 3, 2, 1)
 # 渲染器/Excel 由这些计数复算：K/A=2/3, H/K=1/2, H/N=1/5。
 # subj_c 在 coverage 里是 error，仍计入 A，但不在 K；不是零。
-assert any(e["source_field"] == "shopSalesAmountSumMth" and e["status"] == "observed"
+assert any(e["source_field"] == "resultList.ratio" and e["status"] == "observed"
            for e in core["evidence"])
-assert any(e["source_field"] == "shopSalesAmountSumMth" and e["status"] == "zero"
+assert any(e["source_field"] == "resultList.ratio" and e["status"] == "zero"
            for e in core["evidence"])
 ```
 
@@ -501,7 +500,7 @@ assert any(e["source_field"] == "shopSalesAmountSumMth" and e["status"] == "zero
   `"家`。
 - `topics`: `专题覆盖` 行 `N=5,A=3,K=2,H=1`，`H` 是独立主体数；记录条数是
   另一行，不能用来替代 H。
-- `recommendations` 若有，只能引用有业务、名单证据且尚未查询该产品的主体；`SHOP_PID` 的已查询成功/零/失败成员均不应该再次因推荐而被选中。已批准范围保留在 `confirmed_scope` 和专题覆盖账本，不复制成新的查询建议。
+- `recommendations` 若有，只能引用有业务、名单证据且尚未查询该产品的主体；`INVEST_PID` 的已查询成功/零/失败成员均不应该再次因推荐而被选中。已批准范围保留在 `confirmed_scope` 和专题覆盖账本，不复制成新的查询建议。
 
 ## 6. 空数据、dry-run 与 stage
 

@@ -1342,11 +1342,6 @@ def _check_feature_point_in_time(
 ) -> None:
     """Every historical feature needs an explicit, early-enough availability time."""
     target_start: datetime | None = None
-    if target.source == "mcp_estore_sales":
-        target_month = data.text(target.meta.get("target_month"))
-        if target_month:
-            start, _ = data.month_bounds(target_month)
-            target_start = datetime.combine(start, datetime.min.time(), tzinfo=timezone.utc)
     local_sources = [
         feature for feature in dataset.features
         if feature.source in ("row.local", "local", "report.profile") or feature.source.startswith(("file:", "report.topics:"))
@@ -1367,19 +1362,6 @@ def _check_feature_point_in_time(
                     f"证据特征 {feature.name} 的可得时点不早于目标月开始；晚快照不能预测历史目标。",
                     code="feature_as_of_invalid",
                 )
-    if target.source == "mcp_estore_sales" and local_sources:
-        as_of_raw = data.text(feature_config.get("as_of"))
-        if not as_of_raw:
-            raise data.ModelingDataError(
-                "MCP 目标同时使用本地特征时必须提供 features.as_of，且不得晚于目标月开始。",
-                code="feature_as_of_missing",
-            )
-        as_of = data.parse_timestamp(as_of_raw)
-        if as_of is None or (target_start is not None and as_of > target_start):
-            raise data.ModelingDataError(
-                "本地特征的 features.as_of 不早于 MCP 目标月开始；晚快照不能预测历史目标。",
-                code="feature_as_of_invalid",
-            )
 
 
 def _mask_future_feature_values(
@@ -1399,7 +1381,7 @@ def _mask_future_feature_values(
                 continue
             period = target.periods.get(subject_id)
             period_start = _target_period_start(period) if period else None
-            same_period_is_late = target.source != "mcp_estore_sales"
+            same_period_is_late = True
             if period_start is not None and (
                 as_of > period_start or (same_period_is_late and as_of == period_start)
             ) and feature.values.get(subject_id) is not None:
@@ -1429,26 +1411,6 @@ def _prepare_supervised(
     leakage_names = data.leaked_feature_names(target_config) | _IDENTITY_FEATURES
     forbidden = {data.text(value) for value in data.as_list((settings.get("features") or {}).get("forbidden")) if data.text(value)}
     leakage_names |= forbidden
-    target_month = data.text(target.meta.get("target_month")) if target.source == "mcp_estore_sales" else ""
-    if target_month:
-        leakage_names |= {
-            data.text(target.meta.get("sales_field")),
-            data.text(target.meta.get("yoy_field")),
-        } - {""}
-    if target_month:
-        for feature in dataset.features:
-            if data.text(feature.meta.get("source_field")) not in leakage_names:
-                continue
-            wanted = feature.meta.get("business_time")
-            wanted_value = (
-                data.text(wanted.get("month")) if isinstance(wanted, Mapping)
-                else data.text(wanted)
-            )
-            if wanted_value == target_month:
-                raise data.ModelingDataError(
-                    f"特征 {feature.name} 直接使用了目标月 {target_month} 的目标字段；为防止目标泄漏未训练。",
-                    code="target_leakage_config",
-                )
     features: list[data.Feature] = []
     reasons: dict[str, str] = {}
     for feature in dataset.features:
