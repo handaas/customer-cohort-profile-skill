@@ -2149,7 +2149,7 @@ def _cohort_counterexamples(ctx: _Context, members: Sequence[str], differences: 
         if _text((ctx.profile_by_id.get(sid) or {}).get("industry_l2"))
     )
     if industries:
-        value, _count = industries.most_common(1)[0]
+        value, _count = min(industries.items(), key=lambda kv: (-kv[1], str(kv[0])))
         outside = [
             sid
             for sid in ctx.confirmed_ids
@@ -3876,7 +3876,7 @@ def _summary_metric_rows(
         else:
             labels = Counter(label for item in all_obs for label in item.get("labels") or [])
             if labels:
-                top_value, top_count = labels.most_common(1)[0]
+                top_value, top_count = min(labels.items(), key=lambda kv: (-kv[1], str(kv[0])))
                 base_row(
                     str(spec.get("label") or spec.get("key") or "文本"),
                     top_value,
@@ -3900,7 +3900,7 @@ def _summary_metric_rows(
             return rows
         labels = Counter(label for item in all_obs for label in item.get("labels") or [])
         if labels:
-            top_value, top_count = labels.most_common(1)[0]
+            top_value, top_count = min(labels.items(), key=lambda kv: (-kv[1], str(kv[0])))
             base_row(
                 str(spec.get("label") or spec.get("key") or "标签"),
                 top_value,

@@ -133,14 +133,14 @@ def _industry_sources(ctx):
         if pid:
             found[pid] += 1
     sources = []
-    for pid in found:
+    for pid in sorted(found):
         field = INDUSTRY_FIELDS.get(pid)
         if field and _has_field(ctx, pid, field):
             sources.append((pid, field))
     if not sources:
         # Older / smaller rosters may not have written industry_l2_source.
         # Only use a single unambiguous observed field; never guess between products.
-        candidates = [(pid, field) for pid, field in INDUSTRY_FIELDS.items()
+        candidates = [(pid, field) for pid, field in sorted(INDUSTRY_FIELDS.items())
                       if _has_field(ctx, pid, field)]
         if len(candidates) == 1:
             sources.extend(candidates)
@@ -457,7 +457,7 @@ def _role_panel(ctx):
     known = set(roles)
     scope = _scope(ctx, TAGS) or _ids(ctx)
     rows = []
-    for role, _ in counts.most_common():
+    for role, _ in _top_counts(counts, len(counts)):
         members = {sid for sid, parts in roles.items() if role in parts}
         rows.append(_row(ctx, role, members, known=known, scope=scope,
                          note=f'带“{role}”标签的 {len(members)} 家；角色可多选，行间有重叠。'))
@@ -686,12 +686,12 @@ def _organization_panels(ctx):
             if missing:
                 rows.append(_row(ctx, '两项均有记录：规模未返回', missing, known=joint,
                                  scope=joint, note=f'这 {len(missing)} 家没有规模档，未归入任何一档。'))
-            size_bits = '、'.join(f'{size} {count} 家' for size, count in counts.most_common())
+            size_bits = '、'.join(f'{size} {count} 家' for size, count in _top_counts(counts, len(counts)))
             finding = (f'两项都有记录的 {len(joint)} 家中，{len(joint_sizes)} 家有明确规模档：'
                        f'{size_bits}。')
             if missing:
                 finding += f'其余 {len(missing)} 家没有规模档。'
-            largest_size, largest_count = counts.most_common(1)[0]
+            largest_size, largest_count = _top_counts(counts, 1)[0]
             brief = (f'有规模档的 {len(joint_sizes)} 家中，'
                      f'{largest_count} 家为{largest_size}。')
             interpretation = (f'这里只描述这 {len(joint)} 家的规模分布，'
@@ -720,7 +720,7 @@ def _organization_panels(ctx):
                 rows.append(_row(ctx, size, members, known=known, scope=_ids(ctx),
                                  note=f'{len(known)} 家企业有规模档，其中 {len(members)} 家为{size}。'))
         missing = len(_ids(ctx)) - len(known)
-        size_bits = '、'.join(f'{size} {count} 家' for size, count in counts.most_common())
+        size_bits = '、'.join(f'{size} {count} 家' for size, count in _top_counts(counts, len(counts)))
         finding = f'{len(known)} 家企业有明确规模档：{size_bits}。'
         if missing:
             finding += f'其余 {missing} 家没有规模档。'

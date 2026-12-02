@@ -119,7 +119,7 @@ def intake(a, run, state):
     if a.max_calls is not None:
         caps['max_calls'] = a.max_calls
     req = dict(run_key=run.name, row_count=len(rows), input_digest=digest(rows), local_columns=a.local_column,
-               business=text(a.business,'您公司的主要产品或服务') if a.business else '', goal=text(a.goal,'分析目标') if a.goal else '识别名单企业的业务共性及与本方产品或服务有关的经营环节',
+               business=text(a.business,'您公司的主要产品或服务') if a.business else '', goal=text(a.goal,'分析目标') if a.goal else '从名单提炼高共识客户共性与业务方向，锁定目标客群群体及筛选口径',
                batch_key='batch_' + secrets.token_hex(12), limits=limits(caps), created_at=now())
     write_json(roster_path, rows)
     write_json(request_path, req)

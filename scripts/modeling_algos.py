@@ -907,7 +907,7 @@ def feature_signature(
             for value in other_values:
                 items = [value] if kind == "categorical" else (value if not isinstance(value, str) else value.split("|"))
                 other_counter.update(str(item).strip() for item in items if str(item).strip())
-            for item, count in member_counter.most_common(3):
+            for item, count in sorted(member_counter.items(), key=lambda kv: (-kv[1], str(kv[0])))[:3]:
                 member_share = count / member_total
                 other_share = other_counter.get(item, 0) / other_total
                 if member_share - other_share < 0.05:

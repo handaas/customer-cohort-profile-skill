@@ -680,14 +680,14 @@ CSS = r"""
 html{background:var(--bg)}
 body{
   margin:0;color:var(--ink);background:var(--bg);
-  font-family:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC",
-    "PingFang SC","Microsoft YaHei",serif;
-  line-height:1.78;font-size:14px;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB",
+    "Microsoft YaHei","Noto Sans SC",sans-serif;
+  line-height:1.75;font-size:14px;
 }
 a{color:var(--blue);text-decoration:none}
 a:hover{text-decoration:underline}
 .page{
-  width:min(210mm,calc(100vw - 30px));margin:24px auto 44px;background:var(--paper);
+  width:min(210mm,calc(100% - 30px));margin:24px auto 44px;background:var(--paper);
   box-shadow:0 18px 44px rgba(16,42,67,.16);border:1px solid #c8d4e1;
   padding:18mm 16mm 16mm;position:relative;
 }
@@ -911,8 +911,21 @@ details.appendix .table-source{color:var(--muted)}
   .visual-edition .cover-foot{margin-top:18px}
   .visual-edition .visual-read{font-size:15px;line-height:1.75}
 }
+@media screen and (max-width:700px){
+  .page{width:100%;margin:0;padding:18px 14px 32px;border:0;border-radius:0;box-shadow:none}
+  .cover{min-height:0;padding-bottom:0}
+  .cover-main{padding-top:20px}
+  .cover-top{flex-wrap:wrap;gap:10px}
+  h1{font-size:25px}
+  .cover-lead{font-size:15.5px;padding-left:12px}
+  .cover-scope,.cover-index-grid,.cohort-grid{grid-template-columns:1fr}
+  .stat-strip,.legend{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kv{grid-template-columns:1fr}
+  .kv div:nth-child(odd){border-right:0}
+  .cover-foot{flex-direction:column;gap:4px}
+}
 @media screen and (max-width:600px){
-  .visual-edition.page{width:100%;margin:0;padding:18px 14px 32px;border:0}
+  .visual-edition.page{width:100%;margin:0;padding:18px 14px 32px;border:0;border-radius:0;box-shadow:none}
   .visual-edition .chart-figure{padding:8px 5px}
   .visual-edition .cover-index-grid{grid-template-columns:1fr}
   .visual-edition .chart-box:has([data-chart="heatmap"]){overflow-x:auto}
@@ -1912,8 +1925,16 @@ def _chart_bootstrap_js() -> str:
       if(window.ResizeObserver&&!el.__handaas_resize_observer){
         el.__handaas_resize_observer=new ResizeObserver(function(){
           var current=el.__handaas_chart;
-          if(current&&typeof current.resize==='function'){try{current.resize();}catch(ignored){}}
-          else{boot();}
+          if(current&&typeof current.resize==='function'){
+            try{
+              var w=el.clientWidth;
+              if(w>60&&el.__handaas_spec&&Math.abs(w-(el.__handaas_last_w||0))>=20){
+                var nextOpt=window.handaasChartOption(el.__handaas_spec,w);
+                if(nextOpt){current.setOption(nextOpt,true);el.__handaas_last_w=w;}
+              }
+              current.resize();
+            }catch(ignored){}
+          }else{boot();}
         });
         el.__handaas_resize_observer.observe(el);
       }
@@ -1927,11 +1948,12 @@ def _chart_bootstrap_js() -> str:
         var raw=el.getAttribute('data-spec');
         if(!raw){throw new Error('Missing chart configuration');}
         var spec=JSON.parse(raw);
-        var opt=window.handaasChartOption(spec);
+        var opt=window.handaasChartOption(spec,el.clientWidth);
         if(!opt){throw new Error('Unsupported chart type');}
         el.textContent='';
         chart=window.echarts.init(el,null,{renderer:'svg'});
         chart.setOption(opt);
+        el.__handaas_spec=spec;el.__handaas_last_w=el.clientWidth;
         var zr=chart.getZr();
         if(zr&&typeof zr.flush==='function'){zr.flush();}
         if(!hasGeometry(chart,el)){throw new Error('Empty chart geometry');}

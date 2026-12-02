@@ -13,8 +13,8 @@ TITLE = "存量客户基础画像报告"
 _SIZE_CLASSES = ("大型企业", "中型企业", "小型企业", "微型企业")
 _INDUSTRY_FIELD = "industry.secondIndustry"
 _FOCUS = {
-    "business": ("业务词", "关键词", "产品", "主营", "行业", "同业", "跨行", "细分"),
-    "scale": ("规模", "体量", "大中小微", "客户分层"),
+    "business": ("业务词", "关键词", "产品", "主营", "行业", "同业", "跨行", "细分", "共性", "客群", "客户群体", "目标客户", "核心客户"),
+    "scale": ("规模", "体量", "大中小微", "客户分层", "画像", "门槛"),
     "registration": ("地区", "地域", "注册", "城市", "区县", "属地"),
     "roles": ("经营角色", "生产型", "销售型"),
     "tenure": ("成立", "年限"),
@@ -65,6 +65,8 @@ def _cross_business_terms(profiles, total, industry_source, *, patterns=()):
     sectors = {p.get('industry_l2') for p in profiles if p.get('industry_l2')}
     generic = sectors | {s.removesuffix('业') for s in sectors}
     known = truncated = 0
+    from portfolio_business_profiles import _OPEN_BOILERPLATE
+
     for profile in profiles:
         sector, words, fields = (profile.get(k) for k in ('industry_l2', 'keywords', 'keyword_sources'))
         if not (sector and words and fields) or (patterns and profile.get('keywords_truncated')):
@@ -73,7 +75,9 @@ def _cross_business_terms(profiles, total, industry_source, *, patterns=()):
         truncated += bool(profile.get('keywords_truncated'))
         sources.update(fields)
         for word in set(words):
-            if len(word) >= 4 and word not in generic and (not patterns or any(p.search(word) for p in patterns)):
+            if (len(word) >= 4 and word not in generic
+                    and (patterns or word not in _OPEN_BOILERPLATE)
+                    and (not patterns or any(p.search(word) for p in patterns))):
                 by_term[word][sector] += 1
                 members[word].add(profile['subject_id'])
     if not _usable(known, total):
@@ -124,16 +128,22 @@ def _scale_by_industry(profiles, total, industry_source, size_source):
     def ratio(sector, size):
         return Fraction(by_sector[sector][size], eligible[sector])
 
-    def spread(size):
-        shares = [ratio(sector, size) for sector in eligible]
+    def spread(size, pool):
+        shares = [ratio(sector, size) for sector in pool]
         return max(shares) - min(shares)
 
-    size = max(_SIZE_CLASSES, key=spread)
-    if spread(size) < Fraction(1, 4):
+    major_pool = sorted(eligible, key=lambda name: (-eligible[name], name))[:6]
+    if len(major_pool) >= 2 and max(spread(sz, major_pool) for sz in _SIZE_CLASSES) >= Fraction(1, 4):
+        focus_pool = major_pool
+    else:
+        focus_pool = list(eligible)
+
+    size = max(_SIZE_CLASSES, key=lambda sz: spread(sz, focus_pool))
+    if spread(size, focus_pool) < Fraction(1, 4):
         return None
-    ordered = sorted(eligible, key=lambda name: (-ratio(name, size), -eligible[name], name))
+    ordered = sorted(focus_pool, key=lambda name: (-ratio(name, size), -eligible[name], name))
     high = ordered[0]
-    low = min(eligible, key=lambda name: (ratio(name, size), -eligible[name], name))
+    low = min(focus_pool, key=lambda name: (ratio(name, size), -eligible[name], name))
     shown = sorted({*ordered[:5], low}, key=ordered.index)
     rows = [dict(label=name, value=by_sector[name][size], denom=eligible[name]) for name in shown]
     compare = '；'.join(f'“{name}”有 {eligible[name]} 家规模可判，其中 {by_sector[name][size]} 家为{size}'
@@ -158,19 +168,19 @@ def _choose(panels, total, focus):
     cross = panels.get('base-business-cross')
     within = panels.get('industry-vocabulary')
     if cross:
-        questions['business'] = _question('business', '哪些业务词跨登记行业出现？', cross, within)
+        questions['business'] = _question('business', '哪些具体产品/服务业务词跨登记行业重复出现？', cross, within)
     elif within and _usable(within['known'], total):
-        questions['business'] = _question('business', '登记行业之外，能看出哪些具体业务？', within)
+        questions['business'] = _question('business', '登记行业之外，实际共同业务集中在哪里？', within)
     if panel := panels.get('base-industry-scale'):
-        questions['scale'] = _question('scale', '同一份名单里，不同行业的规模构成差多少？', panel)
+        questions['scale'] = _question('scale', '同一份名单里，核心行业与配套行业的体量门槛差多少？', panel)
     if panel := (panels.get('where_district_industry_cross') or panels.get('where_city_industry_cross')):
         if _usable(panel['known'], total):
             city = panel.get('city')
-            title = f'{city}内部，客户集中在哪些区县与行业？' if city else '不同注册城市的行业构成有何差别？'
+            title = f'{city}内部，客户群体集中在哪些区县与行业？' if city else '不同注册城市的客户集群与行业构成有何差别？'
             questions['registration'] = _question('registration', title, panel)
     if panel := panels.get('who_source_business_roles'):
         if len(panel['rows']) > 1 and _usable(panel['known'], total):
-            questions['roles'] = _question('roles', '已有经营角色记录显示怎样的客户构成？', panel)
+            questions['roles'] = _question('roles', '既有经营角色线索揭示了哪些客户群体分工？', panel)
     # One supported baseline description can stand on its own when cross-comparisons are too thin.
     fallbacks = {}
     for key, title, panel_key in _FALLBACK:

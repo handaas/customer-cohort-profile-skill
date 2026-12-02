@@ -8,6 +8,15 @@ from collections import Counter, defaultdict
 from common import ROUTES, now
 from portfolio_business_similarity import build_business_similarity
 from portfolio_brief import build_brief
+from portfolio_cohort_discovery import (build_cohort_discovery,
+                                        classify_industry_flags,
+                                        has_manufacturing_evidence,
+                                        observed_factory_subjects)
+
+
+def _sorted_counts(counter, limit=None):
+    items = sorted(counter.items(), key=lambda kv: (-kv[1], str(kv[0])))
+    return items[:limit] if limit is not None else items
 from portfolio_facts import FACE, INDUSTRY, PRODUCT, SIZE, TAGS, PortfolioFacts, panel
 from portfolio_operations import (ANOMALY, CERT, CHANNEL, ESTORE_OVERVIEW,
                                   FACTORY,
@@ -447,7 +456,7 @@ def _strength_profile_panel(ctx):
         mature = len(tenure_groups.get('7年以上', ()))
         parts.append(f'年限可判 {len(tenure_known)} 家中，7 年以上成熟型企业 {mature} 家')
     if size_known:
-        top_sz, top_sz_ids = max(size_groups.items(), key=lambda kv: len(kv[1]))
+        top_sz, top_sz_ids = max(size_groups.items(), key=lambda kv: (len(kv[1]), kv[0]))
         parts.append(f'规模四档可判 {len(size_known)} 家中，{top_sz}最多（{len(top_sz_ids)} 家）')
     if cap_known:
         over_10m = len(cap_groups.get('1000–5000万', ())) + len(cap_groups.get('5000万以上', ()))
@@ -608,28 +617,22 @@ def _extract_feature_matrix(ctx, similarity=None):
     return matrix, dimensions
 
 
-def _segment_cohorts(ctx, matrix):
+def _segment_cohorts(ctx, matrix, similarity=None):
     """Partition by observed business model: production, trade, tech service, other."""
+    prof_by_sid = {
+        p['subject_id']: p for p in (similarity or {}).get('profiles', [])
+    } if similarity else {}
+    factory_hits = observed_factory_subjects(ctx)
     cohort_a, cohort_b, cohort_c, cohort_d = set(), set(), set(), set()
     for sid, m in sorted(matrix.items()):
         ind1, ind2 = m['industry_l1'], m['industry_l2']
         role = m['role']
-        is_mfg_ind = (
-            ind1 == '制造业' or '制造' in ind1
-            or any(key in ind2 for key in ('橡胶和塑料', '化学原料', '化学纤维', '金属制品',
-                                           '专用设备', '通用设备', '电气机械', '其他制造'))
-        )
-        is_trade_ind = (
-            ind1 == '批发和零售业'
-            or any(key in ind2 for key in ('批发', '零售', '贸易', '供应链'))
-        )
-        is_tech_ind = (
-            ind1 in ('信息传输、软件和信息技术服务业', '科学研究和技术服务业')
-            or any(key in ind2 for key in ('软件', '科技推广', '研究', '专业技术服务'))
-        )
+        is_mfg_ind, is_trade_ind, is_tech_ind, _ = classify_industry_flags(ind1, ind2)
         produces = '生产' in role
         sells = '销售' in role or '贸易' in role
-        if is_mfg_ind or (produces and not is_tech_ind):
+        features = prof_by_sid.get(sid, {}).get('features', ())
+        mfg_ev = has_manufacturing_evidence(ctx, sid, factory_hits, features)
+        if is_mfg_ind or (produces and not is_tech_ind and (not is_trade_ind or mfg_ev)):
             cohort_a.add(sid)
         elif is_trade_ind or sells:
             cohort_b.add(sid)
@@ -666,7 +669,7 @@ def _compute_feature_importance(ctx, matrix, dimensions, segments):
         val_groups = defaultdict(Counter)
         overall = Counter()
         valid_total = 0
-        for sid in known:
+        for sid in sorted(known):
             val = matrix[sid].get(dim_key) or ''
             if not val:
                 continue
@@ -700,10 +703,10 @@ def _compute_feature_importance(ctx, matrix, dimensions, segments):
 
 
 def _dominant_value(matrix, members, key, fallback='未见显著集中'):
-    counts = Counter(matrix[sid].get(key) for sid in members if matrix[sid].get(key))
+    counts = Counter(matrix[sid].get(key) for sid in sorted(members) if matrix[sid].get(key))
     if not counts:
         return fallback
-    top_val, top_cnt = counts.most_common(1)[0]
+    top_val, top_cnt = _sorted_counts(counts, 1)[0]
     return f'{top_val}（{top_cnt}/{len(members)} 家）'
 
 
@@ -740,9 +743,14 @@ def _feature_importance_panel(ctx, matrix, ranked_features, segments):
             contrast_text,
         ])
 
+    defining = {'industry_l1', 'industry_l2', 'role'}
+    non_defining = [item for item in ranked_features if item['key'] not in defining]
     top3 = '、'.join(f'{item["label"]}（{item["importance_pct"]:.2f}%）' for item in ranked_features[:3])
     finding = (f'对 {len(ranked_features)} 个有效多板块特征维度进行客群区分度（Gini 降低不纯度）评估，'
                f'对客群分类贡献度排名前三的维度依次为：{top3}。')
+    if non_defining:
+        indep2 = '、'.join(f'{item["label"]}（{item["importance_pct"]:.2f}%）' for item in non_defining[:2])
+        finding += f'剔除行业与经营角色等先验分组维度后，真正产生独立结构分化的运营特征为：{indep2}。'
     result = panel(
         'board-feature-importance',
         '多板块特征重要度排序与区分度分析',
@@ -750,7 +758,7 @@ def _feature_importance_panel(ctx, matrix, ranked_features, segments):
         rows=rows,
         sources=all_sources,
         period=ctx.as_of,
-        interpretation='特征重要度衡量各板块维度在区分 A/B/C 三类客群时的降低不纯度贡献（归一化合计 100%），用于后续构建多维客群相似度评分权重。',
+        interpretation='特征重要度衡量各板块维度在区分 A/B/C 三类客群时的降低不纯度贡献（归一化合计 100%）；除行业与角色先验字段外，非定义运营特征的独立分化度是跨行业筛选同类客群的关键权重依据。',
         limit='仅在各维度已知可判样本上评估区分度；未查询的板块不参与权重分配，特征重要度反映客群结构差异而非因果关系。',
         display='table',
     )
@@ -774,7 +782,7 @@ def _cohort_modeling_panel(ctx, matrix, ranked_features, segments, similarity=No
     for code, _, members in segments:
         seg_value_probs[code] = {}
         for dim_key in weights:
-            counts = Counter(matrix[sid].get(dim_key) for sid in members if matrix[sid].get(dim_key))
+            counts = Counter(matrix[sid].get(dim_key) for sid in sorted(members) if matrix[sid].get(dim_key))
             known_n = sum(counts.values())
             max_c = max(counts.values(), default=1)
             seg_value_probs[code][dim_key] = {
@@ -790,7 +798,7 @@ def _cohort_modeling_panel(ctx, matrix, ranked_features, segments, similarity=No
         if not members:
             continue
         scores = {}
-        for sid in members:
+        for sid in sorted(members):
             num, den = 0.0, 0.0
             for dim_key, w in weights.items():
                 val = matrix[sid].get(dim_key)
@@ -890,7 +898,7 @@ def _homogeneity_profile(ctx, matrix):
         if len(values) < max(3, (len(matrix) + 1) // 2):
             continue
         counts = Counter(values)
-        top_value, top_count = counts.most_common(1)[0]
+        top_value, top_count = _sorted_counts(counts, 1)[0]
         shares.append((key, label, board, top_value, top_count, len(values),
                        top_count / len(values)))
     strong = [item for item in shares if item[6] >= 0.85]
@@ -901,7 +909,7 @@ def _homogeneity_profile(ctx, matrix):
 def _homogeneity_panel(ctx, shares):
     """State that a homogeneous roster is not split into arbitrary A/B/C cohorts."""
     strong = sorted((item for item in shares if item[6] >= 0.85),
-                    key=lambda item: (-item[6], -item[4]))
+                    key=lambda item: (-item[6], -item[4], item[0]))
     description = '、'.join(
         f'{label}为“{value}”{count}/{known} 家（{share:.0%}）'
         for _, label, _, value, count, known, share in strong[:4]
@@ -1071,7 +1079,7 @@ def _cohort_size_panel(ctx, matrix, segments):
         if group and len(group[1]) >= 5:
             chosen.append((code, *group))
     if len(chosen) < 2:
-        chosen = list(sorted(segments, key=lambda group: -len(group[2]))[:2])
+        chosen = list(sorted(segments, key=lambda group: (-len(group[2]), group[0]))[:2])
     if len(chosen) < 2:
         return None
     rows, group_known = [], []
@@ -1088,8 +1096,8 @@ def _cohort_size_panel(ctx, matrix, segments):
             ))
     parts = []
     for title, known in group_known:
-        counts = Counter(matrix[sid]['size'] for sid in known)
-        top_tier, top_count = counts.most_common(1)[0]
+        counts = Counter(matrix[sid]['size'] for sid in sorted(known))
+        top_tier, top_count = _sorted_counts(counts, 1)[0]
         parts.append(f'{title}：{top_tier} {top_count}/{len(known)} 家（{100 * top_count / len(known):.1f}%）')
     finding = '；'.join(parts) + '。'
     result = panel(
@@ -1163,7 +1171,7 @@ def build_conclusion_panels(ctx, chapters):
     if sizes and size_known:
         rows = [ctx.row(tier, {sid for sid in size_known if ctx.profiles[sid].get('size') == tier},
                         known=size_known) for tier in SIZE_BANDS]
-        top_tier, top_count = sizes.most_common(1)[0]
+        top_tier, top_count = _sorted_counts(sizes, 1)[0]
         panels.append(panel(
             'conclusion-size', '企业规模构成',
             f'规模可判 {len(size_known)} 家中，{top_tier} {top_count} 家（{100 * top_count / len(size_known):.1f}%）。',
@@ -1173,12 +1181,18 @@ def build_conclusion_panels(ctx, chapters):
             display='bar',
         ))
 
-    segment = _find_chapter_panel(chapters, 'board-cohort-segments')
+    segment = _find_chapter_panel(chapters, 'cohort-target-archetypes')
+    if not segment.get('rows'):
+        segment = _find_chapter_panel(chapters, 'board-cohort-segments')
     if not segment.get('rows'):
         segment = _find_chapter_panel(chapters, 'board-tracks')
     if segment and segment.get('rows'):
-        title = ('业务模式客群构成' if segment.get('key') == 'board-cohort-segments'
-                 else '业务赛道构成')
+        if segment.get('key') == 'cohort-target-archetypes':
+            title = '目标客群定位层级构成'
+        elif segment.get('key') == 'board-cohort-segments':
+            title = '业务模式客群构成'
+        else:
+            title = '业务赛道构成'
         panels.append(panel(
             'conclusion-cohorts', title, segment['finding'],
             rows=segment['rows'],
@@ -1246,7 +1260,7 @@ def _radar_panel(ctx, matrix, segments):
     for index, (label, _, _) in enumerate(valid):
         column = [item['values'][index] for item in series]
         ranges.append((max(column) - min(column), label, min(column), max(column)))
-    ranges.sort(reverse=True)
+    ranges.sort(key=lambda r: (-r[0], r[1]))
     top = '、'.join(f'{label}（{low:.0f}–{high:.0f}%）'
                     for _, label, low, high in ranges[:2])
     finding = (f'各客群在{top}上的观察覆盖率差异最大；每轴为该客群在该板块可判企业中的占比，'
@@ -1288,7 +1302,7 @@ def build_board_modeling(ctx, similarity=None):
         if track_panel := _track_panel(ctx, matrix):
             panels.append(track_panel)
     else:
-        segments = _segment_cohorts(ctx, matrix)
+        segments = _segment_cohorts(ctx, matrix, similarity=similarity)
         ranked_features = (_compute_feature_importance(ctx, matrix, dimensions, segments)
                            if len(segments) >= 2 else [])
         if ranked_features:
@@ -1317,13 +1331,15 @@ def build_universal_overview_research(report):
 
     ctx = PortfolioFacts(frozen, include_archived=True)
     business_chapters, similarity = build_business_similarity(ctx)
+    cohort_chapters = build_cohort_discovery(ctx, similarity)
     board_chapters = build_board_modeling(ctx, similarity=similarity)
     business_panels, org_panels, geo_panels = structure(ctx)
 
     def _ch(key, title, panels, kind='企业业务研究'):
         return dict(key=key, title=title, panels=[{**p, 'kind': p.get('kind', kind)} for p in panels if p])
 
-    chapters = [_ch(key, title, blocks, '企业业务研究') for key, title, blocks in business_chapters]
+    chapters = [_ch(key, title, blocks, '目标客群与共性提炼') for key, title, blocks in cohort_chapters]
+    chapters.extend(_ch(key, title, blocks, '企业业务研究') for key, title, blocks in business_chapters)
     for key, title, blocks in board_chapters:
         chapters.append(_ch(key, title, blocks, '多维画像与建模'))
     chapters.extend([
@@ -1336,14 +1352,19 @@ def build_universal_overview_research(report):
     brief = build_brief(ctx, similarity, chapters)
 
     main_panels = [c['panels'][0] for c in chapters if c['panels'] and c['key'] in (
-        'business-identification', 'business-similarity', 'board-modeling'
+        'cohort-discovery', 'business-identification', 'business-similarity', 'board-modeling'
     )]
     summary = [p['finding'] for p in main_panels]
     stats = similarity['counts']
-    abstract = (f'核对 {ctx.N} 家企业，{stats["profiled_count"]} 家识别出具体业务线索；'
-                f'有 {stats["multi_match_pairs"]} 对企业重合至少两项业务特征。')
-    if board_chapters and board_chapters[0][2]:
-        abstract += board_chapters[0][2][-1]['finding']
+    archetypes = next((p for _, _, ps in cohort_chapters for p in ps if p.get('key') == 'cohort-target-archetypes'), None)
+    consensus = next((p for _, _, ps in cohort_chapters for p in ps if p.get('key') == 'cohort-consensus-traits'), None)
+    if archetypes:
+        abstract = archetypes['finding'] + (f' {consensus["finding"]}' if consensus else '')
+    else:
+        abstract = (f'核对 {ctx.N} 家企业，{stats["profiled_count"]} 家识别出具体业务线索；'
+                    f'有 {stats["multi_match_pairs"]} 对企业重合至少两项业务特征。')
+        if board_chapters and board_chapters[0][2]:
+            abstract += board_chapters[0][2][-1]['finding']
 
     core.update(
         portfolio_chapters=chapters,

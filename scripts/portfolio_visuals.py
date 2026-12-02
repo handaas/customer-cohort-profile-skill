@@ -42,13 +42,21 @@ def _bars(rows):
         notes.append(f'按 {next(iter(known))} 家的有效资料计数。')
     else:
         notes.append('各项所用资料范围不同，图中只比较家数。')
-    return dict(
+    spec = dict(
         type='bar', names=[name for name, _ in shown],
         values=[count for _, count in shown],
         orient='h', inverse=True, zero_start=True,
         value_unit='家', value_label='企业数（家）', safe_tooltip=True,
-        frame=[828, max(170, 53 + 35 * len(shown)), 334], note=''.join(notes),
+        frame=[828, max(185, 58 + 38 * len(shown)), 334], note=''.join(notes),
     )
+    if any('核心主力客群' in name or '垂直协同客群' in name for name, _ in shown):
+        spec['bar_colors'] = [
+            '#0f3b69' if '核心主力客群' in name else
+            '#0e8a87' if '垂直协同客群' in name else
+            '#c98223' if '待清洗' in name else '#5c7fa3'
+            for name, _ in shown
+        ]
+    return spec
 
 
 def _matrix(panel):
@@ -88,7 +96,7 @@ def _matrix(panel):
     return dict(
         type='heatmap', rows=shown_rows, columns=shown_columns, cells=plotted,
         value_label=panel['value_label'] or '企业数', value_unit='家',
-        colors=['#e8f1fa', '#9ec5e8', '#0b5ca8'], inverse=True,
+        colors=['#f1f6fb', '#9ec5e8', '#154b82'], inverse=True,
         value_domain=[0, max_count],
         frame=[width, max(210, 76 + 30 * len(shown_rows)), compact],
         note=''.join(notes),

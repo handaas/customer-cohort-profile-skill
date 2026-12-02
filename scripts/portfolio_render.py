@@ -1516,7 +1516,7 @@ PORTFOLIO_CSS = r"""
 .skip-link:focus{left:12px}
 a:focus-visible,summary:focus-visible{outline:2px solid #0b5ca8;outline-offset:2px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.portfolio-edition{width:min(210mm,calc(100vw - 30px))}
+.portfolio-edition{width:min(210mm,calc(100% - 30px))}
 .portfolio-cover .cover-main{padding-top:20mm}
 .portfolio-cover .cover-top{justify-content:flex-end}
 .cover-scope{margin-top:14px}
@@ -1653,7 +1653,7 @@ a:focus-visible,summary:focus-visible{outline:2px solid #0b5ca8;outline-offset:2
   .portfolio-edition .member-list li{font-size:11px}
 }
 @media screen and (max-width:700px){
-  .portfolio-edition.page{width:100%;margin:0;padding:18px 14px 32px;border:0}
+  .portfolio-edition.page{width:100%;margin:0;padding:18px 14px 32px;border:0;border-radius:0;box-shadow:none}
   .panel-head{display:block}
   .subject-card>summary{display:block}
   .subject-meta{display:block;text-align:left}
@@ -2130,17 +2130,40 @@ _ARTICLE_ANCHORS = """
     }
     return true;
   }
+  function setActive(secId) {
+    var navLinks = document.querySelectorAll('.article-side-list a[data-section]');
+    navLinks.forEach(function (a) {
+      a.classList.toggle('is-active', a.getAttribute('data-section') === secId);
+    });
+  }
+  function updateScrollSpy() {
+    var secs = document.querySelectorAll('.article-main .article-section[id^="article-"]');
+    var current = '';
+    for (var i = 0; i < secs.length; i++) {
+      var rect = secs[i].getBoundingClientRect();
+      if (rect.top <= 140) current = secs[i].id.replace(/^article-/, '');
+    }
+    if (!current && secs.length) current = secs[0].id.replace(/^article-/, '');
+    if (current) setActive(current);
+  }
   document.addEventListener('click', function (event) {
     var link = event.target.closest('a[href^="#"]');
-    if (link) reveal(link.hash);
+    if (link) {
+      reveal(link.hash);
+      if (link.hash && link.hash.indexOf('#article-') === 0) {
+        setActive(link.hash.slice('#article-'.length));
+      }
+    }
   });
   function revealLocation() {
     if (reveal(location.hash)) {
       document.getElementById(location.hash.slice(1)).scrollIntoView();
     }
+    updateScrollSpy();
   }
   window.addEventListener('hashchange', revealLocation);
   window.addEventListener('DOMContentLoaded', revealLocation);
+  window.addEventListener('scroll', updateScrollSpy, {passive: true});
 }());
 """
 
@@ -2540,17 +2563,19 @@ def _md_subject_index(ctx: Mapping[str, Any]) -> list[str]:
 
 def _article_markdown(ctx: Mapping[str, Any], story: Mapping[str, Any], workbook_href: str | None) -> str:
     lines = [f"# {ctx['view'].title}", "", story["subtitle"], ""]
+    if takeaway := story.get("cover_takeaway"):
+        lines.extend([f"> **核心洞察**：{takeaway}", ""])
     for label, value in story["cover_facts"]:
         lines.append(f"- **{label}**：{value}")
-    lines.extend(["", "## 引言", ""])
-    for block in story["intro"]:
-        lines.extend([f"### {block['title']}", ""])
-        for paragraph in block["paragraphs"]:
-            lines.extend([paragraph, ""])
-    lines.extend(["## 目录", ""])
+    if kpi_strip := story.get("kpi_strip"):
+        lines.extend(["", "**关键指标速览**：" + " ｜ ".join(f"{k['label']} **{k['value']}**（{k['note']}）" for k in kpi_strip)])
+    lines.extend(["", "## 目录", ""])
     for index, section in enumerate(story["sections"], start=1):
         lines.append(f"{index}. [{section['title']}](#article-{section['key']})")
-    lines.append("")
+    lines.extend(["", "## 研究问题", ""])
+    for block in story["intro"]:
+        for paragraph in block["paragraphs"]:
+            lines.extend([paragraph, ""])
 
     figure_number = table_number = 0
     cited = {}

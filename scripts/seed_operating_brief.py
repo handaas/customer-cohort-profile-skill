@@ -1604,14 +1604,16 @@ def build_context(core: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) ->
     industry_items = _top_distribution(distributions, "industry_l1")
     if not city_items:
         counts = Counter(row["city"] for row in rows if row["city"] and row["city"] != "未知")
-        city_items = [{"value": name, "H": count, "K": len(counts)} for name, count in counts.most_common()]
+        city_items = [{"value": name, "H": count, "K": len(counts)}
+                      for name, count in sorted(counts.items(), key=lambda kv: (-kv[1], str(kv[0])))]
     if not size_items:
         counts = Counter(row["size"] for row in rows if row["size"] in STANDARD_SIZES)
-        size_items = [{"value": name, "H": count, "K": sum(counts.values())} for name, count in counts.most_common()]
+        size_items = [{"value": name, "H": count, "K": sum(counts.values())}
+                      for name, count in sorted(counts.items(), key=lambda kv: (-kv[1], str(kv[0])))]
     if not industry_items:
         counts = Counter(row["industry_l1"] for row in rows if row["industry_l1"] and row["industry_l1"] != "未知")
         industry_items = [{"value": name, "H": count, "K": len(rows) - sum(1 for r in rows if not r["industry_l1"] or r["industry_l1"] == "未知")}
-                          for name, count in counts.most_common()]
+                          for name, count in sorted(counts.items(), key=lambda kv: (-kv[1], str(kv[0])))]
     city = city_items[0] if city_items else {}
     size = size_items[0] if size_items else {}
     industries = industry_items[:3]

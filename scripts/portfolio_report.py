@@ -18,7 +18,7 @@ from portfolio_structure import structure
 
 EDITION = 'customer-portfolio-v6'
 TITLE = '存量客户业务识别与相似度报告'
-GOAL = '逐企核对可见的产品、服务和经营环节，找出重合与差异，不从登记行业推断主营。'
+GOAL = '从客户名单提炼高共识业务与经营共性，识别主要目标客群与筛选口径，剥离泛化套话与外围噪声。'
 
 
 def _chapter(key, title, panels, kind='名单统计'):
@@ -146,16 +146,21 @@ def build_portfolio(report, *, source_file_sha256=None):
     operating, history = operations(ctx)
     evidence_chapters, groups = commonalities(ctx)
     members = _member_ledger(ctx, groups)
+    from portfolio_cohort_discovery import build_cohort_discovery
+
+    cohort_chapters = build_cohort_discovery(ctx, similarity)
     board_chapters = build_board_modeling(ctx, similarity=similarity)
     title = ('存量客户多维度B2B画像与客群建模报告' if board_chapters else TITLE)
     scope_panel = _base_coverage(ctx)
-    chapters = [_chapter(key, title, blocks, '企业业务研究')
-                for key, title, blocks in business_chapters]
+    chapters = [_chapter(key, title, blocks, '目标客群与共性提炼')
+                for key, title, blocks in cohort_chapters]
+    chapters.extend(_chapter(key, title, blocks, '企业业务研究')
+                    for key, title, blocks in business_chapters)
     chapters.extend(_chapter(key, title, blocks, '多维画像与建模')
                     for key, title, blocks in board_chapters)
     chapters.extend(_chapter(key, title, blocks, '名单内共性核对')
                     for key, title, blocks in evidence_chapters)
-    main_panels = [blocks[0] for _, _, blocks in (*business_chapters, *evidence_chapters)]
+    main_panels = [blocks[0] for _, _, blocks in (*cohort_chapters, *business_chapters, *evidence_chapters)]
     chapters.extend([
         _chapter('overview', '名单与资料口径', [scope_panel]),
         _chapter('business', '登记行业与业务词备查', business),
@@ -187,14 +192,14 @@ def build_portfolio(report, *, source_file_sha256=None):
                    evidence_status_counts=dict(Counter(e.get('status') for e in evidence)),
                    coverage_state_counts=dict(Counter(r.get('state') for r in coverage)), complete=source.get('complete'))
     quality['empty_sections'] = quality['total_sections'] - quality['populated_sections']
-    quality['coverage_pct'] = round(100 * quality['populated_sections'] / quality['total_sections'])
+    quality['coverage_pct'] = round(100 * quality['populated_sections'] / quality['total_sections']) if quality['total_sections'] else 0
     provenance = {k: source[k] for k in ('mcp_server', 'snapshot_id', 'run_key', 'stage', 'mode', 'period', 'as_of', 'complete') if k in source}
     provenance.update(analysis_edition=EDITION, analysis_mode='offline', generated_at=now(),
                       source_generated_at=source.get('generated_at'), products=products, quality_report=quality,
                       routed_product_count=len(ROUTES), queried_product_count=sum(p['used'] for p in products),
                       observed_product_count=len({e['product_id'] for e in evidence if e.get('status') in ('observed', 'zero', 'truncated')}))
     acquired = []
-    for stamp in {e['acquired_at'] for e in evidence if isinstance(e.get('acquired_at'), str)}:
+    for stamp in sorted({e['acquired_at'] for e in evidence if isinstance(e.get('acquired_at'), str)}):
         try:
             moment = datetime.fromisoformat(stamp.replace('Z', '+00:00'))
         except ValueError:
@@ -217,9 +222,14 @@ def build_portfolio(report, *, source_file_sha256=None):
                     business_similarity=similarity, portfolio_brief=brief,
                     models=core.get('models', []), confirmed_scope=declared)
     summary = [p['finding'] for p in main_panels]
-    abstract = (f'核对 {ctx.N} 家企业，{stats["profiled_count"]} 家找到具体业务线索；'
-                f'其中 {stats["activity_count"]} 家有登记以外的资料支持。'
-                f'有 {stats["multi_match_pairs"]} 对企业重合至少两项业务特征。')
+    archetypes = next((p for _, _, ps in cohort_chapters for p in ps if p.get('key') == 'cohort-target-archetypes'), None)
+    consensus = next((p for _, _, ps in cohort_chapters for p in ps if p.get('key') == 'cohort-consensus-traits'), None)
+    if archetypes:
+        abstract = archetypes['finding'] + (f' {consensus["finding"]}' if consensus else '')
+    else:
+        abstract = (f'核对 {ctx.N} 家企业，{stats["profiled_count"]} 家找到具体业务线索；'
+                    f'其中 {stats["activity_count"]} 家有登记以外的资料支持。'
+                    f'有 {stats["multi_match_pairs"]} 对企业重合至少两项业务特征。')
     metrics = [dict(label='确权企业', value=f'{ctx.N} 家', hint='按主体去重，不按名单行或机构数计。'),
                *[dict(label=r['label'], value=f"{r['H']} 家", hint=f"名单 {ctx.N} 家；以各字段的有效记录为准。") for r in scope_panel['rows'][:3]]]
     caliber = {k: report['caliber'][k] for k in ('match_target', 'match_type', 'statistical_unit') if k in report.get('caliber', {})}

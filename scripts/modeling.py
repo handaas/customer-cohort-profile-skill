@@ -1798,7 +1798,7 @@ def _cv_select(
             if task == "classify":
                 predictions = [str(value) for value in model.predict(x_fold_validation)]
                 scores.append(float(algos.balanced_accuracy_score(y_fold_validation, predictions)))
-                majority = Counter(y_fold_train).most_common(1)[0][0]
+                majority = min(Counter(y_fold_train).items(), key=lambda kv: (-kv[1], str(kv[0])))[0]
                 baseline_scores.append(float(algos.balanced_accuracy_score(y_fold_validation, [majority] * len(y_fold_validation))))
             else:
                 predictions = [float(value) for value in model.predict(x_fold_validation)]
@@ -1888,7 +1888,7 @@ def _feature_effects(
 
 
 def _baseline_label_predictions(y_train: Sequence[str], size: int) -> list[str]:
-    majority = Counter(y_train).most_common(1)[0][0]
+    majority = min(Counter(y_train).items(), key=lambda kv: (-kv[1], str(kv[0])))[0]
     return [majority] * size
 
 

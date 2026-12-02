@@ -229,6 +229,15 @@ def _write_table(
     if columns:
         _set_widths(sheet, columns, records)
     column_by_key = {item.get("key"): index for index, item in enumerate(columns)}
+    url_count = 0
+
+    def _try_write_url(excel_row: int, col: int, url: str, label_text: str) -> bool:
+        nonlocal url_count
+        if url_count >= 65000:
+            return False
+        sheet.write_url(excel_row, col, url, formats.link, _clean(label_text))
+        url_count += 1
+        return True
 
     for index, record in enumerate(records):
         excel_row = header_row + 1 + index
@@ -246,13 +255,13 @@ def _write_table(
                     label = subject_id
                 if subject_id and profile_cells and subject_id in profile_cells:
                     target_sheet, target_row, target_col = profile_cells[subject_id]
-                    sheet.write_url(
+                    if not _try_write_url(
                         excel_row,
                         col,
                         _addr(target_sheet, target_row, target_col),
-                        formats.link,
-                        _clean(label or subject_id),
-                    )
+                        label or subject_id,
+                    ):
+                        _write_text(sheet, excel_row, col, label or subject_id, formats)
                 else:
                     _write_text(sheet, excel_row, col, label or subject_id, formats)
                 continue
@@ -262,13 +271,13 @@ def _write_table(
                 label = plain_text(record.get(item.get("name_key") or "enterprise_name")) or subject_id
                 if subject_id and profile_cells and subject_id in profile_cells:
                     target_sheet, target_row, target_col = profile_cells[subject_id]
-                    sheet.write_url(
+                    if not _try_write_url(
                         excel_row,
                         col,
                         _addr(target_sheet, target_row, target_col),
-                        formats.link,
-                        _clean(label or subject_id),
-                    )
+                        label or subject_id,
+                    ):
+                        _write_text(sheet, excel_row, col, label or (MISSING if dash else ""), formats)
                 else:
                     _write_text(sheet, excel_row, col, label or (MISSING if dash else ""), formats)
                 continue
@@ -280,13 +289,13 @@ def _write_table(
                 elif evidence_cells and ids[0] in evidence_cells:
                     target_sheet, target_row, target_col = evidence_cells[ids[0]]
                     label = ids[0] if len(ids) == 1 else f"{ids[0]} 等 {len(ids)} 条"
-                    sheet.write_url(
+                    if not _try_write_url(
                         excel_row,
                         col,
                         _addr(target_sheet, target_row, target_col),
-                        formats.link,
-                        _clean(label),
-                    )
+                        label,
+                    ):
+                        _write_text(sheet, excel_row, col, "、".join(ids), formats)
                 else:
                     _write_text(sheet, excel_row, col, "、".join(ids), formats)
                 continue
@@ -295,13 +304,13 @@ def _write_table(
                 cohort_key = plain_text(value)
                 if cohort_key and cohort_cells and cohort_key in cohort_cells:
                     target_sheet, target_row, target_col = cohort_cells[cohort_key]
-                    sheet.write_url(
+                    if not _try_write_url(
                         excel_row,
                         col,
                         _addr(target_sheet, target_row, target_col),
-                        formats.link,
-                        _clean(cohort_key),
-                    )
+                        cohort_key,
+                    ):
+                        _write_text(sheet, excel_row, col, cohort_key or (MISSING if dash else ""), formats)
                 else:
                     _write_text(sheet, excel_row, col, cohort_key or (MISSING if dash else ""), formats)
                 continue
@@ -310,7 +319,8 @@ def _write_table(
                 url = record.get(item.get("url_key", "_url"))
                 label = record.get(item.get("label_key", "_url_label")) or "打开"
                 if url:
-                    sheet.write_url(excel_row, col, url, formats.link, _clean(label))
+                    if not _try_write_url(excel_row, col, url, label):
+                        _write_text(sheet, excel_row, col, url, formats)
                 else:
                     _write_text(sheet, excel_row, col, MISSING, formats, fmt=formats.unknown)
                 continue

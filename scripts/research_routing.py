@@ -1640,7 +1640,10 @@ def _signal_examples(records: Iterable[tuple[str, str]]) -> str:
     ordered = sorted(grouped.items(), key=lambda item: (-sum(item[1].values()), item[0]))
     parts: list[str] = []
     for category, counter in ordered[:2]:
-        values = "、".join(f"{value} {count} 家" for value, count in counter.most_common(2))
+        values = "、".join(
+            f"{value} {count} 家"
+            for value, count in sorted(counter.items(), key=lambda kv: (-kv[1], str(kv[0])))[:2]
+        )
         parts.append(f"{category}：{values}")
     return "；".join(parts)
 
@@ -2549,7 +2552,7 @@ def _literal_terms(
                 for category, value in records:
                     if category in {"业务关键词", "经营范围", "简介"}:
                         counts[value] += 1
-    for value, count in counts.most_common():
+    for value, count in sorted(counts.items(), key=lambda kv: (-kv[1], str(kv[0]))):
         if count >= 2:
             candidates.append(value)
 

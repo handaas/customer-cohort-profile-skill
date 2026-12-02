@@ -52,11 +52,13 @@ __all__ = ["CHART_OPTIONS_JS", "embed_static_charts"]
 # original renderer bootstrap; add animation:false for real initial geometry.
 # --------------------------------------------------------------------------- #
 
-CHART_OPTIONS_JS = r"""function handaasChartOption(spec){
+CHART_OPTIONS_JS = r"""function handaasChartOption(spec, containerWidth){
   var TYPES=['line','bar','pie','gauge','radar','dot','scatter','heatmap','composition'];
   if(!spec || TYPES.indexOf(spec.type)<0){return null;}
-  var PALETTE=['#0b5ca8','#0284c7','#0b3768','#d97706','#059669','#dc2626','#7c3aed','#db2777','#0891b2','#65a30d'];
+  var PALETTE=['#154b82','#2b74b9','#0e8a87','#c98223','#5c7fa3','#8ba4be','#3b648f','#d9a441','#4c9f9e','#6f879e'];
   var report=spec.layout==='portfolio';
+  var cw=(typeof containerWidth==='number' && isFinite(containerWidth) && containerWidth>60)?containerWidth:((spec.frame && spec.frame[0])||828);
+  var narrow=cw<480;
   var FONTS="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif";
   var UNIT=spec.value_unit?String(spec.value_unit):'';
   function txt(value){return value===null||value===undefined?'':String(value);}
@@ -66,7 +68,7 @@ CHART_OPTIONS_JS = r"""function handaasChartOption(spec){
     if(names){for(var i=0;i<names.length;i++){longest=Math.max(longest,txt(names[i]).length);}}
     return Math.min(max,Math.max(min,longest*11+18));
   }
-  var opt={animation:false,color:PALETTE,tooltip:{trigger: spec.type==='pie'?'item':'axis'},textStyle:{fontFamily:FONTS,fontSize:12,color:'#334155'},grid:{left:48,right:24,top:30,bottom:40},legend:{top:0,textStyle:{fontSize:11}}};
+  var opt={animation:false,color:PALETTE,tooltip:{trigger: spec.type==='pie'?'item':'axis'},textStyle:{fontFamily:FONTS,fontSize:narrow?11:12,color:'#243447'},grid:{left:48,right:24,top:30,bottom:40},legend:{top:0,textStyle:{fontSize:11,color:'#475569'}}};
   if(spec.type==='line'){
     var lineX=spec.x||[];
     opt.xAxis={type:'category',data:lineX,axisLabel:{fontSize:11,interval: typeof spec.label_interval==='number'?spec.label_interval:0,rotate: typeof spec.rotate==='number'?spec.rotate:(lineX.length>6?35:0)}};
@@ -96,26 +98,30 @@ CHART_OPTIONS_JS = r"""function handaasChartOption(spec){
     }else if(spec.stack){opt.tooltip={trigger:'axis'};}
   }else if(spec.type==='bar'){
     var horiz=spec.orient==='h';
-    var cats=spec.names||[], vals=spec.values||[];
-    var left=report?labelWidth(cats,100,230):labelWidth(cats,84,240);
+    var cats=spec.names||[], vals=spec.values||[], barColors=spec.bar_colors||null;
+    var left=narrow?labelWidth(cats,84,Math.max(96,Math.floor(cw*0.44))):(report?labelWidth(cats,100,230):labelWidth(cats,84,240));
     var axisName=spec.value_label?String(spec.value_label):'';
+    var axisLineStyle={show:true,lineStyle:{color:'#cbd5e1'}};
+    var splitLineStyle={show:true,lineStyle:{color:'#e8eef5',type:'dashed'}};
     if(horiz){
-      opt.yAxis={type:'category',data:cats,inverse:spec.inverse===true,axisLabel:{fontSize:11,width:Math.max(60,left-14),overflow:'break',lineHeight:12}};
-      opt.xAxis={type:'value',axisLabel:{fontSize:10}};
-      if(report){opt.xAxis.minInterval=1;opt.xAxis.splitNumber=4;}
+      opt.yAxis={type:'category',data:cats,inverse:spec.inverse===true,axisTick:{show:false},axisLine:axisLineStyle,axisLabel:{fontSize:narrow?10:11,color:'#243447',width:Math.max(60,left-(narrow?10:14)),overflow:'break',lineHeight:narrow?12:13}};
+      opt.xAxis={type:'value',axisTick:{show:false},axisLine:{show:false},splitLine:splitLineStyle,axisLabel:{fontSize:10,color:'#64748b',hideOverlap:true}};
+      if(narrow){opt.xAxis.minInterval=1;opt.xAxis.splitNumber=2;}
+      else if(report){opt.xAxis.minInterval=1;opt.xAxis.splitNumber=4;}
       if(spec.zero_start===true){opt.xAxis.min=0;}
-      if(axisName){opt.xAxis.name=axisName;opt.xAxis.nameLocation='middle';opt.xAxis.nameGap=26;opt.xAxis.nameTextStyle={fontSize:10};}
-      opt.grid={left:left,right:report?39:(UNIT?54:34),top:report?10:20,bottom:axisName?46:30};
+      if(axisName){opt.xAxis.name=axisName;opt.xAxis.nameLocation='middle';opt.xAxis.nameGap=24;opt.xAxis.nameTextStyle={fontSize:10,color:'#64748b'};}
+      opt.grid={left:left,right:narrow?40:(report?44:(UNIT?56:36)),top:report?10:20,bottom:axisName?44:30};
     }else{
-      opt.xAxis={type:'category',data:cats,axisLabel:{fontSize:11,interval:0,rotate:cats.length>6?35:0,width:96,overflow:'truncate'}};
-      opt.yAxis={type:'value',axisLabel:{fontSize:10}};
+      opt.xAxis={type:'category',data:cats,axisTick:{show:false},axisLine:axisLineStyle,axisLabel:{fontSize:narrow?10:11,color:'#243447',interval:narrow?'auto':0,rotate:cats.length>6?35:0,width:narrow?72:96,overflow:'truncate',hideOverlap:true}};
+      opt.yAxis={type:'value',axisTick:{show:false},axisLine:{show:false},splitLine:splitLineStyle,axisLabel:{fontSize:10,color:'#64748b'}};
       if(spec.zero_start===true){opt.yAxis.min=0;}
-      if(axisName){opt.yAxis.name=axisName;opt.yAxis.nameLocation='middle';opt.yAxis.nameGap=42;opt.yAxis.nameTextStyle={fontSize:10};}
-      opt.grid={left:axisName?64:52,right:24,top:30,bottom:axisName?54:44};
+      if(axisName){opt.yAxis.name=axisName;opt.yAxis.nameLocation='middle';opt.yAxis.nameGap=42;opt.yAxis.nameTextStyle={fontSize:10,color:'#64748b'};}
+      opt.grid={left:narrow?44:(axisName?64:52),right:narrow?14:24,top:30,bottom:axisName?54:44};
     }
-    var barLabel={show:true,position:horiz?'right':'top',fontSize:11};
+    var barLabel={show:true,position:horiz?'right':'top',fontSize:narrow?10:11,color:'#152232',fontWeight:600};
     if(UNIT){barLabel.formatter=function(p){return p.value===null||p.value===undefined?'':String(p.value)+UNIT;};}
-    opt.series=[{type:'bar',data:vals,itemStyle:{color:PALETTE[0]},label:barLabel,barMaxWidth:42}];
+    var barData=barColors?vals.map(function(v,idx){return {value:v,itemStyle:{color:barColors[idx]||PALETTE[0]}}; }):vals;
+    opt.series=[{type:'bar',data:barData,itemStyle:{color:PALETTE[0],borderRadius:horiz?[0,4,4,0]:[4,4,0,0]},label:barLabel,barMaxWidth:narrow?22:34}];
     if(spec.safe_tooltip===true){
       opt.tooltip={trigger:'axis',axisPointer:{type:'shadow'},renderMode:'richText',formatter:function(params){
         if(!params||!params.length){return '';}
@@ -128,26 +134,33 @@ CHART_OPTIONS_JS = r"""function handaasChartOption(spec){
     }
   }else if(spec.type==='composition'){
     var groups=spec.groups, tiers=spec.categories;
-    var scaleColors={'大型企业':'#103d63','中型企业':'#246c9e','小型企业':'#63a4c7','微型企业':'#bacfdd'};
+    var scaleColors={'大型企业':'#0f3b69','中型企业':'#2673b8','小型企业':'#6ba5cc','微型企业':'#cfe0ee'};
+    var compLeft=narrow?Math.min(104,Math.floor(cw*0.34)):121;
     opt.color=tiers.map(function(tier){return scaleColors[tier];});
-    opt.grid={left:121,right:18,top:8,bottom:66};
-    opt.legend={bottom:3,left:'center',selectedMode:false,itemWidth:10,itemHeight:10,itemGap:9,textStyle:{fontSize:11}};
-    opt.xAxis={type:'value',min:0,max:100,interval:25,axisLabel:{formatter:'{value}%',fontSize:10}};
+    opt.grid={left:compLeft,right:narrow?12:18,top:8,bottom:narrow?72:66};
+    opt.legend={bottom:3,left:'center',selectedMode:false,itemWidth:10,itemHeight:10,itemGap:narrow?8:12,textStyle:{fontSize:narrow?10:11,color:'#334155'}};
+    opt.xAxis={type:'value',min:0,max:100,interval:narrow?50:25,axisTick:{show:false},axisLine:{show:false},splitLine:{lineStyle:{color:'#e8eef5',type:'dashed'}},axisLabel:{formatter:'{value}%',fontSize:10,color:'#64748b'}};
     opt.yAxis={type:'category',data:groups.map(function(g){return g.name+'\n'+g.known+' 家有规模记录';}),inverse:true,
-      axisTick:{show:false},axisLabel:{fontSize:11,width:105,overflow:'break',lineHeight:15}};
+      axisTick:{show:false},axisLine:{lineStyle:{color:'#cbd5e1'}},axisLabel:{fontSize:narrow?10:11,color:'#243447',width:narrow?Math.max(64,compLeft-12):105,overflow:'break',lineHeight:narrow?13:15}};
     opt.series=tiers.map(function(tier,i){
       var dark=tier==='大型企业'||tier==='中型企业';
       return {name:tier,type:'bar',stack:'scale',barMaxWidth:27,
         data:groups.map(function(g){return {value:100*g.counts[i]/g.known,h:g.counts[i],k:g.known,group:g.name};}),
-        label:{show:true,position:'inside',color:dark?'#fff':'#102a43',fontSize:11,
+        label:{show:true,position:'inside',color:dark?'#fff':'#102a43',fontSize:11,fontWeight:600,
           formatter:function(p){return p.value>=16?Math.round(p.value)+'%':'';}}};
     });
     opt.tooltip={trigger:'item',renderMode:'richText',formatter:function(p){
       var d=p.data;return d.group+'\n'+p.seriesName+'：'+d.h+' / '+d.k+' 家（'+(Math.round(d.value*10)/10)+'%）';
     }};
   }else if(spec.type==='pie'){
-    opt.series=[{type:'pie',radius: spec.donut?['40%','64%']:'64%',center:['50%','50%'],data:spec.data,itemStyle:{borderColor:'#fff',borderWidth:2},label:{fontSize:11,formatter:'{b}: {c} ({d}%)'},labelLine:{length:8,length2:8},avoidLabelOverlap:true}];
-    opt.legend={show:false};
+    opt.series=[{type:'pie',
+      radius:narrow?(spec.donut?['34%','54%']:'52%'):(spec.donut?['46%','70%']:'68%'),
+      center:narrow?['50%','38%']:['50%','50%'],
+      data:spec.data,itemStyle:{borderColor:'#fff',borderWidth:2,borderRadius:4},
+      label:narrow?{fontSize:10,color:'#243447',formatter:'{d}%'}:{fontSize:11,color:'#243447',formatter:'{b}: {c} ({d}%)'},
+      labelLine:{length:narrow?6:10,length2:narrow?6:10,lineStyle:{color:'#94a3b8'}},
+      labelLayout:{hideOverlap:true},avoidLabelOverlap:true}];
+    opt.legend=narrow?{show:true,bottom:2,left:'center',itemWidth:10,itemHeight:10,itemGap:8,textStyle:{fontSize:10,color:'#334155'}}:{show:false};
     if(spec.safe_tooltip===true){
       opt.tooltip={trigger:'item',renderMode:'richText',formatter:function(p){
         return txt(p.name)+'：'+txt(p.value)+(UNIT?UNIT:'')+'（'+(p.percent===null||p.percent===undefined?'':p.percent)+'%）';
@@ -164,16 +177,16 @@ CHART_OPTIONS_JS = r"""function handaasChartOption(spec){
     opt.series=[{type:'radar',areaStyle:{opacity:0.18},data:spec.series}];
   }else if(spec.type==='dot'){
     var dotNames=spec.names||[], dotValues=spec.values||[], dotCounts=spec.counts||[];
-    var dotLeft=labelWidth(dotNames,90,240);
+    var dotLeft=narrow?labelWidth(dotNames,80,Math.max(88,Math.floor(cw*0.40))):labelWidth(dotNames,90,240);
     var dotData=[];
     for(var di=0;di<dotNames.length;di++){
       var dc=dotCounts[di]||{};
       dotData.push({name:dotNames[di],value:[isNum(dotValues[di])?dotValues[di]:0,di],h:dc.h,k:dc.k});
     }
     opt.legend={show:false};
-    opt.grid={left:dotLeft,right:92,top:18,bottom:spec.x_label?56:44};
+    opt.grid={left:dotLeft,right:narrow?76:92,top:18,bottom:spec.x_label?56:44};
     opt.xAxis={type:'value',min:0,max:100,name:spec.x_label?String(spec.x_label):'占可判断企业比例（%）',nameLocation:'middle',nameGap:28,nameTextStyle:{fontSize:10},axisLabel:{fontSize:10,formatter:'{value}%'}};
-    opt.yAxis={type:'category',data:dotNames,inverse:spec.inverse!==false,axisLabel:{fontSize:11,width:Math.max(60,dotLeft-14),overflow:'break',lineHeight:12}};
+    opt.yAxis={type:'category',data:dotNames,inverse:spec.inverse!==false,axisLabel:{fontSize:narrow?10:11,width:Math.max(56,dotLeft-(narrow?10:14)),overflow:'break',lineHeight:12}};
     opt.series=[{type:'scatter',data:dotData,symbolSize:13,itemStyle:{color:PALETTE[0]},label:{show:true,position:'right',distance:6,fontSize:10,formatter:function(p){
       var d=p.data||{};
       var pct=Math.round((p.value&&p.value.length?p.value[0]:0)*10)/10;
@@ -232,24 +245,29 @@ CHART_OPTIONS_JS = r"""function handaasChartOption(spec){
     if(!heatData.length){return null;}
     if(spec.value_domain && spec.value_domain.length===2 && isNum(spec.value_domain[0]) && isNum(spec.value_domain[1]) && spec.value_domain[0]<=spec.value_domain[1]){valueLow=spec.value_domain[0];valueHigh=spec.value_domain[1];}
     if(valueHigh<=valueLow){valueHigh=valueLow+1;}
-    var heatLeft=labelWidth(hRows,100,280)+18;
+    var darkThreshold=valueLow+0.55*(valueHigh-valueLow);
+    for(var hdi=0;hdi<heatData.length;hdi++){
+      var hv=heatData[hdi].value[2];
+      heatData[hdi].label={color:hv>=darkThreshold?'#ffffff':'#152232',fontWeight:600};
+    }
+    var heatLeft=narrow?labelWidth(hRows,76,Math.min(130,Math.floor(cw*0.40))):labelWidth(hRows,100,280)+18;
     var heatLongest=0;
     for(var hc=0;hc<hCols.length;hc++){heatLongest=Math.max(heatLongest,txt(hCols[hc]).length);}
     var heatRotate=(hCols.length>6||heatLongest>4)?30:0;
-    var heatFont=report?12:10;
+    var heatFont=narrow?10:(report?12:10);
     opt.legend={show:false};
     opt.grid={left:heatLeft,right:20,top:16,bottom:report?52:74};
-    opt.xAxis={type:'category',data:hCols,axisLabel:{fontSize:heatFont,interval:0,rotate:report?0:heatRotate,
+    opt.xAxis={type:'category',data:hCols,axisTick:{show:false},axisLine:{lineStyle:{color:'#cbd5e1'}},axisLabel:{fontSize:heatFont,color:'#243447',interval:0,rotate:report?0:heatRotate,
       width:report?82:112,overflow:'break',lineHeight:14},splitArea:{show:false}};
-    opt.yAxis={type:'category',data:hRows,inverse:true,axisLabel:{fontSize:heatFont,width:Math.max(50,heatLeft-14),
+    opt.yAxis={type:'category',data:hRows,inverse:true,axisTick:{show:false},axisLine:{lineStyle:{color:'#cbd5e1'}},axisLabel:{fontSize:heatFont,color:'#243447',width:Math.max(50,heatLeft-14),
       overflow:report?'break':'truncate',lineHeight:14},splitArea:{show:false}};
     opt.visualMap={show:!report,min:valueLow,max:valueHigh,calculable:false,orient:'horizontal',left:'center',bottom:2,
       itemWidth:10,itemHeight:112,textStyle:{fontSize:10,color:'#475569'},
       text:[txt(valueHigh)+(UNIT?' '+UNIT:''),txt(valueLow)+(UNIT?' '+UNIT:'')],
-      inRange:{color:spec.colors||['#e8f1fa','#9ec5e8','#0b5ca8']}};
+      inRange:{color:spec.colors||['#f1f6fb','#9ec5e8','#154b82']}};
     opt.series=[{name:spec.value_label?String(spec.value_label):'计数',type:'heatmap',data:heatData,
       label:{show:true,fontSize:heatFont,formatter:function(p){return txt(p.value[2]);}},
-      itemStyle:{borderColor:'#fff',borderWidth:1},emphasis:{itemStyle:{shadowBlur:6,shadowColor:'rgba(15,23,42,.25)'}}}];
+      itemStyle:{borderColor:'#fff',borderWidth:2,borderRadius:3},emphasis:{itemStyle:{shadowBlur:6,shadowColor:'rgba(15,23,42,.25)'}}}];
     opt.tooltip={trigger:'item',renderMode:'richText',formatter:function(p){
       var values=p.value||[];
       var rowName=txt(hRows[values[1]]), colName=txt(hCols[values[0]]);
@@ -323,7 +341,7 @@ process.stdin.on('end',function(){
       var job=jobs[i];
       var chart=echarts.init(null,null,{renderer:'svg',ssr:true,width:job.width,height:job.height});
       try{
-        var opt=handaasChartOption(job.spec);
+        var opt=handaasChartOption(job.spec, job.width);
         if(!opt||typeof opt!=='object'){throw new Error('unsupported chart type');}
         chart.setOption(opt);
         var svg=chart.renderToSVGString();
