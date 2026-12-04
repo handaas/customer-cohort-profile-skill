@@ -8,7 +8,7 @@
 python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt && python scripts/install_charts.py
 ```
 
-配置本 Skill 专属的 `CUSTOMER_COHORT_PROFILE_MCP_URL` 与 `CUSTOMER_COHORT_PROFILE_MCP_TOKEN`（至少 32 位随机字符，只放在客户端密钥设置或受控环境变量中，不写入 URL、仓库、日志或聊天；泄露后立即轮换）。先运行 `python scripts/mcp_client.py ping` 核对 44 个查询工具，再提交业务确认单并加 `--live` 执行真实查询；`--dry-run` 只做本地预检，`--live` 才会按已确认范围发起可能计费的单项查询。令牌由你保管，请勿泄露。
+配置本 Skill 专属的 `CUSTOMER_COHORT_PROFILE_MCP_URL` 与 `CUSTOMER_COHORT_PROFILE_MCP_TOKEN`（至少 32 位随机字符，只放在客户端密钥设置或受控环境变量中，不写入 URL、仓库、日志或聊天；泄露后立即轮换）。先运行 `python scripts/mcp_client.py ping` 核对 44 个查询工具，确认公司主营业务后直接加 `--live` 一次完成基础确权与通用十板块全量取数并输出完整多维分析报告；`--dry-run` 只做本地预检，`--live` 才会发起可能计费的单项查询（若仅需轻量工商基础画像可显式加 `--base-only`）。令牌由你保管，请勿泄露。
 
 ## 运行环境
 
@@ -46,22 +46,32 @@ PORTRAIT_LIVE=0 python scripts/mcp_client.py ping  # 仅验证工具清单，不
 
 ## 从名单到交付
 
-先离线看企业名称，有明显线索就说明从哪里看出来，再请用户用一句话介绍自己公司的产品或服务；没有线索不硬猜。名称只用于提问，不用于确认企业主营。基础画像根据已查证资料选择共性和对照问题；业务已明确时，另对照贵公司业务与名单经营记录，证据不足就说明不能判断，不追加取数。
+先离线看企业名称，有明显线索就说明从哪里看出来，再请用户用一句话介绍自己公司的产品或服务；没有线索不硬猜。名称只用于提问，不用于确认企业主营。业务确认后执行 `--live` **默认一次完成基础确权（工商照面/企业标签/企业指标及简介行业补全）并自动衔接通用 B2B 十板块全量专题取数（14 专题 30 项产品）**，直接交付结论先行的完整多维客户画像与业务相似度报告，无需二次手动勾选专题；默认跳过 `construction`（建筑合同）、`food_chain`（餐饮连锁）、`listed`（上市业务构成）、`risk`（法律与经营风险）四个冷门专项，需要时可通过 `--include-topics` 或附带表单追加。
 
-例如比较具体业务词有哪些跨登记行业、各行业的规模构成差多少、集中注册城市的内部结构是否单一。有可比的行业和分母才写差异，标签截断不当作没有该词；注册地不等于经营地。没有可靠交叉时可只描述覆盖较好的基础事实。图表按问题选，完整计数和原始字段留在 Excel。
+报告比较具体业务词有哪些跨登记行业、各行业的规模构成与实力差异、核心客群原型与外围噪声边界、多板块运营分化与逐企业务相似度。有可比的行业和分母才写差异，标签截断不当作没有该词，未查询板块明确标注“本快照未归档”不补零；注册地不等于经营地。图表按问题选，完整计数和原始字段留在 Excel。
 
 ```sh
-# 第一次不填业务：本地查看名称线索、创建确认单，不发送名单
+# 情况 A：尚未说明业务 → 本地查看名称线索与异常行、创建确认单，不发送名单
 python scripts/compose_report.py --input 客户.xlsx --sheet 客户 --run 客户结构
-# 填业务线后执行基础查证；按实际证据交付基础画像，另附可选确认单
+# 确认业务后一步完成基础确权 + 通用十板块全量取数，直接交付完整多维分析报告
+python scripts/compose_report.py --run 客户结构 --business '生产改性塑料，供应注塑与家电制造企业' --live
+# 或提交离线表单导出的业务确认单（同样一步交付完整多维分析报告）
 python scripts/compose_report.py --run 客户结构 --submit 业务确认.json --live
-# 路径一：再次领取本批基础画像；有快照不发新请求
+
+# 情况 B：已明确业务 → 直接一步执行全量分析并交付完整报告
+python scripts/compose_report.py --input 客户.xlsx --sheet 客户 --run 客户结构 --business '生产改性塑料' --live
+# 按需追加冷门专项（如风险、上市、建筑、餐饮或 all）
+python scripts/compose_report.py --run 客户结构 --include-topics risk,listed --live
+
+# 可选：仅跑基础确权与轻量基础画像（不自动拉取十板块专题）
+python scripts/compose_report.py --input 客户.xlsx --sheet 客户 --run 客户结构 --business '生产改性塑料' --live --base-only
+# 离线再次领取基础画像；有快照不发新请求
 python scripts/compose_report.py --run 客户结构 --overview
-# 路径二：按已确权主体勾选历史专题，从浏览器导出范围
+# 后续消歧、按专题补页或本地建模：提交浏览器确认单
 python scripts/compose_report.py --run 客户结构 --submit 专题确认.json --live
 # 已有快照：按当前产品目录重新打开版本化确认单，不访问上游、不新增查询
 python scripts/compose_report.py --run 客户结构 --review-snapshot snap_...
-# 小范围补页后给全名单交付：合并该快照链同期间已查证的企业和产品，不再次调用 MCP
+# 补页后给全名单交付：合并该快照链同期间已查证的企业和产品，不再次调用 MCP
 python scripts/compose_report.py --run 客户结构 --publish-snapshot snap_...
 # 已有同批基础或深查 report.json：离线重编报告，按需附 --pdf
 python scripts/compose_report.py --from-report "output/客户结构/deliveries/<版本>/report.json" --out-dir 组合洞察

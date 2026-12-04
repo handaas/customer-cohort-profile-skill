@@ -16,7 +16,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from common import DISCOVERY_EDITION, OVERVIEW_EDITION, OUTPUT, ROOT, ROUTES, VIEWS, SkillError, digest, now, output_path, read_json, write_json
-from forms import default_limits, form_id, limits, question_business, render_form, text, validate_submission
+from forms import (
+    UNIVERSAL_TOPICS, build_full_topic_scope, default_limits, form_id,
+    full_analysis_period, limits, parse_extra_topics, question_business,
+    render_form, resolve_full_topics, text, validate_submission,
+)
 from intake import detect_suspect_rows, identity_rows, load_roster, roster_business_hint
 
 
@@ -32,8 +36,11 @@ def parser():
     p.add_argument('--local-column', action='append', default=[], help='明确允许留在本机的附加列；可重复')
     p.add_argument('--allow-model-file', type=Path, action='append', default=[], help='明确授权的额外本地建模文件；与确认单路径对应')
     p.add_argument('--max-calls', type=int, help='基础阶段的原始接口调用总上限')
+    p.add_argument('--topic-max-calls', type=int, help='全量十板块专题阶段的原始接口调用总上限（默认按主体数与专题数自动估算）')
+    p.add_argument('--base-only', action='store_true', help='仅执行基础确权（工商/标签/指标）并输出轻量基础画像，不自动拉取全量十板块专题')
+    p.add_argument('--include-topics', action='append', default=[], help='在默认通用十板块全量基础上追加冷门专项（如 construction,food_chain,listed,risk 或 all）；可重复')
     mode = p.add_mutually_exclusive_group()
-    mode.add_argument('--live', action='store_true', help='允许本次按已确认范围发起单项数据查询')
+    mode.add_argument('--live', action='store_true', help='允许本次自动执行基础确权与全量十板块专题取数并直接输出完整分析报告（加 --base-only 则只跑基础画像）')
     mode.add_argument('--dry-run', action='store_true', help='只做本地预检（默认），不接触 MCP')
     action = p.add_mutually_exclusive_group()
     action.add_argument('--overview', action='store_true', help='从基础证据提炼本批核心问题，不追加专题')
@@ -265,7 +272,8 @@ def _recompile_overview(frozen, checksum):
 
 def _from_report(a):
     if (a.live or a.input or a.business or a.goal or a.local_column or a.allow_model_file or
-            a.max_calls is not None or a.output or a.report_output or a.sheet or a.name_column or a.credit_column):
+            a.max_calls is not None or a.topic_max_calls is not None or a.base_only or a.include_topics or
+            a.output or a.report_output or a.sheet or a.name_column or a.credit_column):
         raise SkillError('--from-report 只读取一份冻结报告；不接受取数、改业务、训练或改名单选项。')
     source = output_path(_patharg(a.from_report))
     parts = source.relative_to(OUTPUT.resolve()).parts
@@ -377,6 +385,10 @@ def _preflight_live_batch(a, state):
 
 
 async def run_workflow(a, run, state):
+    if a.base_only and (a.include_topics or a.topic_max_calls is not None):
+        raise SkillError('--base-only 不自动执行专题深查，不能与 --include-topics 或 --topic-max-calls 同用。')
+    if a.include_topics:
+        parse_extra_topics(a.include_topics)
     # Read-only admission under the batch lock, ahead of intake/form mutations
     # or opening an MCP session.
     _preflight_live_batch(a, state)
@@ -431,6 +443,39 @@ async def run_workflow(a, run, state):
     if a.publish_partial:
         from workflow import load_partial_snapshot
         p_views, p_meta = load_partial_snapshot(state)
+        if p_meta.get('stage') == 'topics' and req.get('full_period'):
+            confirmed_ids = sorted(
+                r['subject_id'] for r in p_views.get('subjects', [])
+                if r.get('resolution_status') in ('confirmed', 'deduplicated') and r.get('subject_id')
+            )
+            p_scope = build_full_topic_scope(
+                confirmed_ids, req, topics=tuple(req.get('full_topics') or UNIVERSAL_TOPICS),
+                period=req['full_period'],
+            )
+            if p_scope:
+                p_labels = {**current.get('cohort_labels', {}),
+                            **{cohort_ref(s['cohort_key']): s['cohort_key'] for s in p_scope['selections']}}
+                relabel(p_views, p_labels)
+                partial_current = {
+                    'snapshot_id': p_meta['snapshot_id'],
+                    'phase': p_meta.get('phase') or current.get('phase'),
+                    'history': [*(current.get('history') or []), p_meta] if not any(
+                        h.get('snapshot_id') == p_meta['snapshot_id'] for h in (current.get('history') or [])
+                    ) else list(current.get('history') or []),
+                    'selections': p_scope['selections'],
+                    'period': p_scope['period'],
+                    'user_groups': [],
+                    'root_snapshot': root_snapshot,
+                }
+                metadata = meta(req, partial_current, stage='final', live=True, scope=p_scope)
+                metadata['complete'] = False
+                receipt = await asyncio.to_thread(
+                    deliver, a, run, req, rows, p_views, metadata, {**p_scope, 'partial_recovery': True}
+                )
+                receipt['partial_recovery'] = True
+                receipt['uncertain_dispatches'] = int(p_meta.get('uncertain_dispatches') or 0)
+                receipt['warnings'] = list(p_meta.get('warnings') or [])
+                return receipt
         relabel(p_views, current.get('cohort_labels', {}))
         partial_current = {
             'snapshot_id': p_meta['snapshot_id'],
@@ -476,7 +521,7 @@ async def run_workflow(a, run, state):
     mode = scope.get('mode') or ('overview' if a.overview else None)
     if scope:
         if mode == 'business' and not a.live:
-            raise SkillError('业务表单已填写；要开始基础查证请加 --live。本次未发起查询。')
+            raise SkillError('业务表单已填写；要开始全量分析请加 --live（仅做基础画像请另加 --base-only）。本次未发起查询。')
         check_model_files(scope.get('models',{}), a.allow_model_file)
         changed = (scope['business'],scope['goal']) != (req['business'],req['goal'])
         if mode == 'business' and not resumed_business:
@@ -494,23 +539,13 @@ async def run_workflow(a, run, state):
     roster_rows = None if current else identity_rows(rows, exclude_suspects=bool(a.exclude_suspects))
     if not current and not roster_rows:
         return await overview()
-    if not current or mode in ('resolve','deep'):
+    auto_full = bool(a.live and not a.base_only and mode in (None, 'business', 'resolve'))
+    if not current or mode in ('resolve', 'deep') or auto_full:
         from mcp_client import connect
         from portrait_task import open_task
         from workflow import execute_stage, phase_has_failed_billing_unknown, stage
-        async with connect() as client, open_task(client, state, live=a.live) as task:
-            if not current:
-                roster = await stage(task, roster_rows, req['batch_key'])
-                op = 'base'
-                args = dict(roster_id=roster, business_scope_hash=digest([req['business'], req['goal']]), limits=req['limits'])
-            elif mode == 'resolve':
-                op = 'resolution'
-                args = dict(snapshot_id=current['snapshot_id'], decisions=scope['decisions'], limits=scope['limits'])
-            else:
-                selections = [{**s, 'cohort_key': cohort_ref(s['cohort_key'])} for s in scope['selections']]
-                op = 'topics'
-                args = dict(snapshot_id=current['snapshot_id'], analysis_scope_hash=digest(scope),
-                            selections=selections, period=scope['period'], limits=scope['limits'])
+
+        async def _run_stage(task, op, args, *, hash_scope=None):
             phase = 'phases/' + op + '-' + short_hash(args)
             if a.skip_uncertain and phase_has_failed_billing_unknown(state / phase):
                 # Safe continuation without deleting ledger or re-sending uncertain dispatches:
@@ -522,20 +557,91 @@ async def run_workflow(a, run, state):
                 if op == 'base':
                     args = {**args, 'business_scope_hash': digest([req['business'], req['goal'], f'skip_uncertain:{cont_idx}'])}
                 elif op == 'topics':
-                    args = {**args, 'analysis_scope_hash': digest([scope, f'skip_uncertain:{cont_idx}'])}
+                    args = {**args, 'analysis_scope_hash': digest([hash_scope, f'skip_uncertain:{cont_idx}'])}
                 phase = f'phases/{op}-cont{cont_idx}-{short_hash(args)}'
-            views, result = await execute_stage(task, op, args, state / phase)
-            labels = {**current.get('cohort_labels', {}),
-                      **{cohort_ref(s['cohort_key']): s['cohort_key'] for s in scope.get('selections', [])}}
-            relabel(views, labels)
-            current = {'snapshot_id':result['snapshot_id'], 'phase':phase, 'history':[*current.get('history',[]),result],
-                       'selections':scope.get('selections',[]), 'period':scope.get('period'), 'user_groups':scope.get('user_groups',[])}
-            if op == 'topics':
-                current['cohort_labels'] = labels
-                current['root_snapshot'] = root_snapshot
-                write_json(state / 'enriched' / (short_hash(result['snapshot_id']) + '.json'), current)
-            else:
+            stage_views, stage_result = await execute_stage(task, op, args, state / phase)
+            return stage_views, stage_result, phase
+
+        async with connect() as client, open_task(client, state, live=a.live) as task:
+            if not current:
+                roster = await stage(task, roster_rows, req['batch_key'])
+                args = dict(roster_id=roster, business_scope_hash=digest([req['business'], req['goal']]), limits=req['limits'])
+                views, stage_result, phase = await _run_stage(task, 'base', args)
+                current = {'snapshot_id': stage_result['snapshot_id'], 'phase': phase, 'history': [stage_result],
+                           'selections': [], 'period': None, 'user_groups': []}
+                root_snapshot = current['snapshot_id']
                 write_json(latest, current)
+            elif mode == 'resolve':
+                args = dict(snapshot_id=current['snapshot_id'], decisions=scope['decisions'], limits=scope['limits'])
+                views, stage_result, phase = await _run_stage(task, 'resolution', args)
+                current = {'snapshot_id': stage_result['snapshot_id'], 'phase': phase,
+                           'history': [*current.get('history', []), stage_result],
+                           'selections': [], 'period': None, 'user_groups': []}
+                root_snapshot = current['snapshot_id']
+                write_json(latest, current)
+            elif mode == 'deep':
+                selections = [{**s, 'cohort_key': cohort_ref(s['cohort_key'])} for s in scope['selections']]
+                args = dict(snapshot_id=current['snapshot_id'], analysis_scope_hash=digest(scope),
+                            selections=selections, period=scope['period'], limits=scope['limits'])
+                views, stage_result, phase = await _run_stage(task, 'topics', args, hash_scope=scope)
+                labels = {**current.get('cohort_labels', {}),
+                          **{cohort_ref(s['cohort_key']): s['cohort_key'] for s in scope.get('selections', [])}}
+                relabel(views, labels)
+                current = {'snapshot_id': stage_result['snapshot_id'], 'phase': phase,
+                           'history': [*current.get('history', []), stage_result],
+                           'selections': scope.get('selections', []), 'period': scope.get('period'),
+                           'user_groups': scope.get('user_groups', []), 'cohort_labels': labels,
+                           'root_snapshot': root_snapshot}
+                write_json(state / 'enriched' / (short_hash(stage_result['snapshot_id']) + '.json'), current)
+
+            if auto_full:
+                confirmed_ids = sorted(
+                    r['subject_id'] for r in views.get('subjects', [])
+                    if r.get('resolution_status') in ('confirmed', 'deduplicated') and r.get('subject_id')
+                )
+                if confirmed_ids:
+                    existing_topics = tuple(req.get('full_topics') or UNIVERSAL_TOPICS)
+                    target_topics = resolve_full_topics(a.include_topics, base_topics=existing_topics)
+                    changed_req = False
+                    if not req.get('full_period'):
+                        req['full_period'] = full_analysis_period()
+                        changed_req = True
+                    if list(target_topics) != req.get('full_topics'):
+                        req['full_topics'] = list(target_topics)
+                        changed_req = True
+                    if changed_req:
+                        write_json(state / 'request.json', req)
+                    full_scope = build_full_topic_scope(
+                        confirmed_ids, req, topics=target_topics,
+                        period=req['full_period'], topic_max_calls=a.topic_max_calls,
+                    )
+                    selections = [{**s, 'cohort_key': cohort_ref(s['cohort_key'])} for s in full_scope['selections']]
+                    topic_args = dict(
+                        snapshot_id=current['snapshot_id'],
+                        analysis_scope_hash=digest(full_scope),
+                        selections=selections,
+                        period=full_scope['period'],
+                        limits=full_scope['limits'],
+                    )
+                    views, topic_result, topic_phase = await _run_stage(
+                        task, 'topics', topic_args, hash_scope=full_scope,
+                    )
+                    labels = {**current.get('cohort_labels', {}),
+                              **{cohort_ref(s['cohort_key']): s['cohort_key'] for s in full_scope['selections']}}
+                    relabel(views, labels)
+                    current = {
+                        'snapshot_id': topic_result['snapshot_id'],
+                        'phase': topic_phase,
+                        'history': [*current.get('history', []), topic_result],
+                        'selections': full_scope['selections'],
+                        'period': full_scope['period'],
+                        'user_groups': full_scope['user_groups'],
+                        'cohort_labels': labels,
+                        'root_snapshot': root_snapshot,
+                    }
+                    write_json(state / 'enriched' / (short_hash(topic_result['snapshot_id']) + '.json'), current)
+                    scope = full_scope
+                    mode = 'deep'
     if mode in (None, 'business', 'resolve', 'overview'):
         result = await overview()
         if mode != 'overview':
@@ -549,6 +655,10 @@ async def run_workflow(a, run, state):
             # One canonical review per snapshot, including previously confirmed
             # same-period subjects; the delivery itself keeps the scope asked for.
             result['form'] = review_current()['form']
+            if scope.get('auto_full'):
+                extra = [t for t in scope.get('topics', []) if t not in UNIVERSAL_TOPICS]
+                result['analysis_scope'] = 'full_extended' if extra else 'full_universal'
+                result['topics_queried'] = list(scope.get('topics', []))
     if replay:
         write_json(replay, result)
     return result
@@ -567,6 +677,14 @@ def main():
     if a.review_snapshot is not None or a.publish_snapshot is not None or a.publish_partial:
         if not a.run or a.live or a.input or a.business or a.goal:
             raise SkillError('离线快照操作必须使用已有 --run，不接受新名单、业务或 --live。')
+        if a.base_only or a.include_topics or a.topic_max_calls is not None:
+            raise SkillError('离线快照操作不接受 --base-only、--include-topics 或 --topic-max-calls。')
+    if a.overview and (a.base_only or a.include_topics or a.topic_max_calls is not None):
+        raise SkillError('--overview 仅输出基础概览，不接受 --base-only、--include-topics 或 --topic-max-calls。')
+    if a.base_only and (a.include_topics or a.topic_max_calls is not None):
+        raise SkillError('--base-only 不自动执行专题深查，不能与 --include-topics 或 --topic-max-calls 同用。')
+    if a.include_topics:
+        parse_extra_topics(a.include_topics)
     if a.skip_uncertain and not a.live:
         raise SkillError('--skip-uncertain 须与 --live 同用以续跑其余未完成主体；离线出报告请使用 --publish-partial。')
     if a.review_snapshot is not None and (a.output or a.report_output or a.pdf or a.markdown_only):

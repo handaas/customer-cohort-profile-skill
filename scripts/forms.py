@@ -9,6 +9,12 @@ from pathlib import Path
 from common import DISCOVERY_EDITION, OVERVIEW_EDITION, ROOT, ROUTES, SkillError, digest
 
 TOPICS = dict(factory='制造与代工', channel='渠道与市场', projects='项目与经营关系', construction='建筑合同', trade='历史外贸', food_chain='餐饮连锁', estore='电商经营', technology='技术与资质', office='办公布局', organization='组织关系', workforce='经营与用工规模', performance='经营变化', listed='上市业务构成', investment='投资布局', promotion='推广触达', website='官网与域名', trademark='商标与品牌', risk='法律与经营风险')
+UNIVERSAL_TOPICS = (
+    'organization', 'investment', 'workforce', 'performance', 'technology',
+    'trademark', 'website', 'promotion', 'projects', 'trade', 'factory',
+    'channel', 'estore', 'office',
+)
+NICHE_TOPICS = ('construction', 'food_chain', 'listed', 'risk')
 CAPS = dict(max_targets=100_000, max_calls=100_000, max_page_size=200, max_pages_per_view=10_000, max_child_keys=10_000)
 BUSINESS_ERROR = '请写您公司提供的具体产品或服务，例如“生产改性塑料”或“提供对公存款和结算服务”。'
 
@@ -22,6 +28,161 @@ def default_period():
     today = date.today()
     month = (today.replace(day=1) - timedelta(days=1)).isoformat()[:7]
     return dict(start_month=month, end_month=month, observation_cutoff=today.isoformat(), max_months_per_entity=1)
+
+
+def full_analysis_period(today=None):
+    """Multi-year observation window for one-shot universal 10-board deep analysis."""
+    ref = today if isinstance(today, date) else date.today()
+    start_year = ref.year - 2 if ref.month <= 6 else ref.year - 1
+    months = (ref.year - start_year) * 12 + ref.month
+    return dict(
+        start_month=f'{start_year:04d}-01',
+        end_month=f'{ref.year:04d}-{ref.month:02d}',
+        observation_cutoff=ref.isoformat(),
+        max_months_per_entity=min(120, max(1, months)),
+    )
+
+
+def parse_extra_topics(values):
+    """Parse repeatable / comma-separated --include-topics tokens into validated topic keys."""
+    if not values:
+        return ()
+    tokens = []
+    for raw in values:
+        if not isinstance(raw, str):
+            raise SkillError('追加专题参数必须是字符串。')
+        for part in re.split(r'[,，\s]+', raw.strip()):
+            if part:
+                tokens.append(part.strip())
+    if not tokens:
+        return ()
+    chosen = set()
+    for token in tokens:
+        if token.lower() == 'all':
+            chosen.update(TOPICS)
+            continue
+        if token not in TOPICS:
+            raise SkillError(f'未知专题：{token}；可选专题：{", ".join(TOPICS)} 或 all。')
+        chosen.add(token)
+    return tuple(t for t in TOPICS if t in chosen)
+
+
+def resolve_full_topics(extra_topics=(), *, base_topics=UNIVERSAL_TOPICS):
+    """Merge universal default topics with optional extra topics in deterministic order."""
+    base = tuple(t for t in base_topics if t in TOPICS)
+    extras = parse_extra_topics(extra_topics)
+    merged = set(base) | set(extras)
+    ordered = [t for t in UNIVERSAL_TOPICS if t in merged]
+    ordered.extend(t for t in TOPICS if t in merged and t not in ordered)
+    return tuple(ordered)
+
+
+def _is_paged_product(product_id):
+    fields = ROUTES[product_id].get('inputs', {}).get('fields') or []
+    return any(str(field.get('name')) in ('pageIndex', 'pageSize') for field in fields)
+
+
+def _is_monthly_product(route):
+    return ((route.get('time') or {}).get('filter') == 'statsMonth'
+            or (route.get('inputs') or {}).get('subject') == 'enterprise_month')
+
+
+def _is_yearly_product(route):
+    return (route.get('time') or {}).get('filter') == 'arYear'
+
+
+def _estimate_topic_calls(selections, period, cap_limits):
+    """Mirror portrait_task.planning.topics call estimation so auto-full plans are executable."""
+    start_y, start_m = int(period['start_month'][:4]), int(period['start_month'][5:7])
+    end_y, end_m = int(period['end_month'][:4]), int(period['end_month'][5:7])
+    month_span = max(0, (end_y - start_y) * 12 + (end_m - start_m) + 1)
+    capped_months = max(0, min(month_span, period['max_months_per_entity']))
+    years_count = max(0, end_y - start_y + 1)
+    capped_years = max(0, min(years_count, period['max_months_per_entity']))
+    pages = cap_limits['max_pages_per_view']
+    child_keys = cap_limits['max_child_keys']
+
+    product_subjects = {}
+    for item in selections:
+        for pid in item['product_ids']:
+            product_subjects.setdefault(pid, set()).update(item['subject_ids'])
+            chain = ROUTES[pid].get('chain')
+            if isinstance(chain, dict):
+                parent_id = str(chain.get('parent_product_id') or '')
+                if parent_id in ROUTES:
+                    product_subjects.setdefault(parent_id, set()).update(item['subject_ids'])
+
+    total = 0
+    for pid, sids in product_subjects.items():
+        route = ROUTES[pid]
+        n = len(sids)
+        if isinstance(route.get('chain'), dict):
+            total += n * child_keys * pages if _is_paged_product(pid) else n * child_keys
+        elif _is_monthly_product(route):
+            total += n * capped_months
+        elif _is_yearly_product(route):
+            total += n * capped_years
+        elif _is_paged_product(pid):
+            total += n * pages
+        else:
+            total += n
+    return total
+
+
+def build_full_topic_scope(subject_ids, request, *, topics=UNIVERSAL_TOPICS, period=None, topic_max_calls=None):
+    """Build a canonical mode='deep' scope covering all confirmed subjects across selected topics."""
+    clean_ids = sorted({s for s in subject_ids if isinstance(s, str) and s.strip()})
+    if not clean_ids:
+        return None
+    target_topics = resolve_full_topics((), base_topics=topics)
+    if not target_topics:
+        raise SkillError('全量分析专题列表为空。')
+    chunk_size = 5000
+    chunks = [clean_ids[i:i + chunk_size] for i in range(0, len(clean_ids), chunk_size)]
+    selections = []
+    for idx, chunk in enumerate(chunks, 1):
+        cohort_key = '全体已确权客户' if len(chunks) == 1 else f'全体已确权客户-{idx}'
+        for topic in target_topics:
+            pids = sorted(pid for pid, route in ROUTES.items() if route['topic'] == topic)
+            if pids:
+                selections.append({
+                    'cohort_key': cohort_key,
+                    'topic': topic,
+                    'subject_ids': chunk,
+                    'product_ids': pids,
+                })
+    if not 1 <= len(selections) <= 100:
+        raise SkillError(
+            f'全量专题组合数（{len(selections)}）超过单计划 100 条上限；请分批处理名单、改用 --base-only 先做基础画像，或在确认单中分批勾选专题。'
+        )
+    window = dict(period) if isinstance(period, dict) else full_analysis_period()
+    base_limits = dict(request.get('limits') or default_limits(len(clean_ids)))
+    base_limits['max_targets'] = min(CAPS['max_targets'], max(int(base_limits.get('max_targets', 1)), len(clean_ids)))
+    estimated = _estimate_topic_calls(selections, window, base_limits)
+    if topic_max_calls is not None:
+        if type(topic_max_calls) is not int or not 1 <= topic_max_calls <= CAPS['max_calls']:
+            raise SkillError(f'--topic-max-calls 必须为 1 至 {CAPS["max_calls"]} 之间的整数。')
+        chosen_calls = topic_max_calls
+    else:
+        if estimated > CAPS['max_calls']:
+            raise SkillError(
+                f'全量专题预计需要 {estimated} 次调用，超过单计划上限 {CAPS["max_calls"]} 次；'
+                '请缩小名单规模、改用 --base-only 先做基础画像，或在确认单中分批勾选专题。'
+            )
+        chosen_calls = min(CAPS['max_calls'], max(estimated, int(base_limits.get('max_calls', 1)), 40))
+    topic_limits = limits({**base_limits, 'max_calls': chosen_calls})
+    return {
+        'business': request['business'],
+        'goal': request['goal'],
+        'mode': 'deep',
+        'auto_full': True,
+        'topics': list(target_topics),
+        'user_groups': [],
+        'models': {'task': 'none'},
+        'selections': selections,
+        'period': window,
+        'limits': topic_limits,
+    }
 
 
 def limits(value):
@@ -64,7 +225,8 @@ def render_form(path, *, request, snapshot_id=None, views=None, report=None, bus
         if c['row_id'] in pending:
             pending[c['row_id']]['candidates'].append({k:c.get(k) for k in ('candidate_id', 'enterprise_name', 'match_reason')})
     payload = {'run_key': request['run_key'], 'input_digest': request['input_digest'], 'business': request['business'],
-               'goal': request['goal'], 'snapshot_id': snapshot_id, 'limits': request['limits'], 'period': default_period(),
+               'goal': request['goal'], 'snapshot_id': snapshot_id, 'limits': request['limits'],
+               'period': request.get('full_period') or default_period(),
                'local_columns': request.get('local_columns', []), 'topics': topics, 'pending': pending,
                'subjects': {r['subject_id']:r['enterprise_name'] for r in views.get('subjects', []) if r['resolution_status'] in ('confirmed','deduplicated')},
                'suggestions': core.get('recommendations', []), 'cohorts': [r['description'] for r in core.get('cohorts', []) if r.get('description')],
