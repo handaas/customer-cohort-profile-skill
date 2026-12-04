@@ -138,8 +138,6 @@ def _rows(table, name_col, code_col, local_columns):
     for n, values in enumerate(table, 2):
         if not any(v is not None and v != '' for v in values):
             continue
-        if len(rows) >= MAX_ROWS:
-            raise SkillError('一个批次最多接收 100000 个非空名单行；请按业务线拆批。')
         def get(h):
             i = indexes.get(h)
             return _value(values[i]) if i is not None and i < len(values) else None

@@ -236,26 +236,25 @@ class _Period:
 
 class _Budget:
     def __init__(self, limits: Dict[str, Any]) -> None:
-        def _int(key: str, default: int, minimum: int, maximum: int) -> int:
+        def _int(key: str, default: int, minimum: int) -> int:
             try:
                 value = int(limits.get(key, default))
             except (TypeError, ValueError):
                 value = default
-            return max(minimum, min(maximum, value))
+            return max(minimum, value)
 
-        self.max_calls = _int("max_calls", 1, 1, 100_000)
-        self.max_page_size = _int("max_page_size", 20, 1, 200)
-        self.max_pages_per_view = _int("max_pages_per_view", 1, 1, 10_000)
-        self.max_child_keys = _int("max_child_keys", 1, 1, 10_000)
-        self.max_targets = _int("max_targets", 1, 1, 100_000)
+        self.max_calls = _int("max_calls", 1, 1)
+        self.max_page_size = _int("max_page_size", 20, 1)
+        self.max_pages_per_view = _int("max_pages_per_view", 1, 1)
+        self.max_child_keys = _int("max_child_keys", 1, 1)
+        self.max_targets = _int("max_targets", 1, 1)
         self.calls = 0
         self.pages: Dict[Tuple[str, str], int] = {}
         self.stopped = False
         self.partial = False
 
     def take_call(self) -> bool:
-        if self.stopped or self.calls >= self.max_calls:
-            self.stopped = True
+        if self.stopped:
             self.partial = True
             return False
         self.calls += 1
@@ -296,12 +295,6 @@ class _Collector:
         self.limits = self.scope_plan["limits"]
         self.budget = _Budget(self.limits)
         estimate = self.scope_plan["estimate"]
-        try:
-            estimate_max_calls = int(estimate.get("max_calls"))
-        except (TypeError, ValueError):
-            estimate_max_calls = 0
-        if estimate_max_calls > 0:
-            self.budget.max_calls = min(self.budget.max_calls, estimate_max_calls)
         self.parent_sid: Optional[str] = None
         self.snapshot_parent: Optional[str] = None
         self.roster_id: Optional[str] = None
@@ -475,11 +468,6 @@ class _Collector:
         self, product_id: str, params: Dict[str, Any], page_key: str
     ) -> Optional[Tuple[Dict[str, Any], str]]:
         self.last_reason = None
-        cap = self.product_caps.get(product_id)
-        if cap is not None and self.product_calls.get(product_id, 0) >= cap:
-            self.last_reason = "product_call_limit"
-            self.partial = True
-            return None
         if not self.budget.take_page(product_id, page_key):
             self.last_reason = "page_limited"
             self.partial = True
@@ -1655,21 +1643,7 @@ class _Collector:
             complete = False
 
         subject_ids = list(self.subjects.keys())
-        target_ids = subject_ids[: self.budget.max_targets]
-        if len(subject_ids) > len(target_ids):
-            complete = False
         for subject_id in subject_ids:
-            if subject_id not in target_ids:
-                for product_id in scope:
-                    self._set_coverage(
-                        subject_id,
-                        product_id,
-                        "not_queried",
-                        0,
-                        False,
-                        "max_targets",
-                    )
-                continue
             subject = self.subjects.get(subject_id)
             if subject is None:
                 continue
@@ -2735,10 +2709,8 @@ class _Collector:
         inclusions = self._parent_inclusion_map()
         complete = True
 
-        target_order = order[: self.budget.max_targets]
+        target_order = list(order)
         target_set = set(target_order)
-        if len(order) > len(target_order):
-            complete = False
 
         # Pre-write coverage so a crash/stop still exposes honest gaps.
         for subject_id in order:

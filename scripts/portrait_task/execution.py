@@ -415,14 +415,14 @@ class Engine:
             'progress': {
                 'products_total': _clamp(row['products_total'], 0, len(ROUTES)),
                 'products_completed': _clamp(row['products_completed'], 0, len(ROUTES)),
-                'subjects_total': _clamp(row['subjects_total'], 0, 100_000),
-                'subjects_completed': _clamp(row['subjects_completed'], 0, 100_000),
-                'pages_written': _clamp(row['pages_written'], 0, 10_000_000),
-                'records_written': _clamp(row['records_written'], 0, 100_000_000),
+                'subjects_total': max(0, int(row['subjects_total'] or 0)),
+                'subjects_completed': max(0, int(row['subjects_completed'] or 0)),
+                'pages_written': max(0, int(row['pages_written'] or 0)),
+                'records_written': max(0, int(row['records_written'] or 0)),
             },
             'usage': {
-                'calls_used': _clamp(calls_used, 0, 100_000),
-                'max_calls': _clamp(row['max_calls'], 1, 100_000),
+                'calls_used': max(0, int(calls_used or 0)),
+                'max_calls': max(1, int(row['max_calls'] or 1)),
             },
         }
         if state in ('succeeded', 'partial') and result is None:
@@ -980,9 +980,9 @@ class Engine:
                 result = {
                     'snapshot_id': row['snapshot_id'],
                     'views_available': views,
-                    'subject_count': _clamp(subject_count, 0, 100_000),
-                    'evidence_count': _clamp(evidence_count, 0, 10_000_000),
-                    'coverage_count': _clamp(coverage_count, 0, 10_000_000),
+                    'subject_count': max(0, int(subject_count or 0)),
+                    'evidence_count': max(0, int(evidence_count or 0)),
+                    'coverage_count': max(0, int(coverage_count or 0)),
                     'complete': bool(complete and state == 'succeeded'),
                 }
                 if total_uncertain > 0:
@@ -1180,22 +1180,21 @@ def _plan_gate(store, db, tenant: str, plan: dict) -> dict:
     limits = scope_plan.get('limits') if isinstance(scope_plan.get('limits'), dict) else {}
     estimate = (scope_plan.get('estimate')
                 if isinstance(scope_plan.get('estimate'), dict) else {})
-    max_calls = _positive_int(limits.get('max_calls'))
-    est_calls = _positive_int(estimate.get('max_calls'))
-    if max_calls is None or est_calls is None:
-        raise Fault('plan_not_executable', '计划调用上限缺失或无效，不能执行。')
-    max_calls = min(max_calls, est_calls)
+    max_calls = _positive_int(limits.get('max_calls')) or 1
+    est_calls = _positive_int(estimate.get('max_calls')) or _positive_int(estimate.get('estimated_calls')) or 1
+    # Telemetry reference only; no hard call-count blocking.
+    max_calls = max(max_calls, est_calls)
 
     caps: dict[str, int] = {}
     for item in estimate.get('products') or []:
         if not isinstance(item, dict):
             continue
         pid = item.get('product_id')
-        calls = _positive_int(item.get('max_calls'))
-        if pid in products and calls is not None:
+        calls = _positive_int(item.get('max_calls')) or _positive_int(item.get('estimated_calls')) or 1
+        if pid in products:
             caps[pid] = calls
-    if set(products) - set(caps):
-        raise Fault('plan_not_executable', '计划缺少逐产品调用上限，不能执行。')
+    for pid in products:
+        caps.setdefault(pid, 1)
     return {
         'max_calls': max_calls,
         'product_caps': caps,
@@ -1242,23 +1241,9 @@ def _find_reusable(db, run, product_id: str, params_key: str):
 
 
 def _check_budget(db, run, terms: dict, product_id: str) -> None:
-    used = db.execute(
-        f'SELECT COUNT(*) AS calls FROM execution_dispatches '
-        f'WHERE run_id=? AND state IN {_USED_CALL_STATES}',
-        (run['id'],),
-    ).fetchone()
-    if used['calls'] + 1 > run['max_calls']:
-        raise Fault('limit_exceeded', '本次计划调用量将达到硬上限，未派发该请求。')
-    cap = terms['product_caps'].get(product_id)
-    if cap is None:
+    # Keep product-scope whitelist check; call counts are tracked purely for statistics without hard caps.
+    if product_id not in terms['product_caps']:
         raise Fault('out_of_scope', '产品不在计划冻结范围内，拒绝派发。')
-    product = db.execute(
-        f'SELECT COUNT(*) AS calls FROM execution_dispatches '
-        f'WHERE run_id=? AND product_id=? AND state IN {_USED_CALL_STATES}',
-        (run['id'], product_id),
-    ).fetchone()
-    if product['calls'] + 1 > cap:
-        raise Fault('limit_exceeded', '该产品调用量将达到计划上限，未派发该请求。')
 
 
 def _usage(db, run_id: str) -> int:

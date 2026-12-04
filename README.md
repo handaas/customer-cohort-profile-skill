@@ -42,7 +42,7 @@ PORTRAIT_LIVE=0 python scripts/mcp_client.py ping  # 仅验证工具清单，不
 # unset PORTRAIT_LIVE
 ```
 
-`HANDAAS_UNIFIED_ENV` 由服务包装器在子进程内读取；它必须是一整组与目标对接器匹配的配置。使用非默认对接器时，将 `HANDAAS_INTEGRATOR_ID` 设为对应的对接器 ID。私密环境不要共享 `output/`、数据库、确认单或快照。每次查询可能计费；`--live` 允许在已确认的企业、专题、期间和调用上限内访问旷湖。新版服务缺省允许真实查询；若旧 `.env` 或进程环境显式保留了 `PORTRAIT_LIVE=0`，须删除该设置或设为 `1`。先以合成数据离线验证，不能把 `ping` 当成已验证接口授权或有数据。
+`HANDAAS_UNIFIED_ENV` 由服务包装器在子进程内读取；它必须是一整组与目标对接器匹配的配置。使用非默认对接器时，将 `HANDAAS_INTEGRATOR_ID` 设为对应的对接器 ID。私密环境不要共享 `output/`、数据库、确认单或快照。每次查询可能计费；`--live` 允许在已确认的企业、专题和期间范围内访问旷湖（调用量仅统计提示，不做硬性拦截）。新版服务缺省允许真实查询；若旧 `.env` 或进程环境显式保留了 `PORTRAIT_LIVE=0`，须删除该设置或设为 `1`。先以合成数据离线验证，不能把 `ping` 当成已验证接口授权或有数据。
 
 ## 从名单到交付
 
@@ -51,14 +51,12 @@ PORTRAIT_LIVE=0 python scripts/mcp_client.py ping  # 仅验证工具清单，不
 报告比较具体业务词有哪些跨登记行业、各行业的规模构成与实力差异、核心客群原型与外围噪声边界、多板块运营分化与逐企业务相似度。有可比的行业和分母才写差异，标签截断不当作没有该词，未查询板块明确标注“本快照未归档”不补零；注册地不等于经营地。图表按问题选，完整计数和原始字段留在 Excel。
 
 ```sh
-# 情况 A：尚未说明业务 → 本地查看名称线索与异常行、创建确认单，不发送名单
+# 情况 A：尚未说明业务 → 本地查看名称线索、异常行与预计调用统计，直接提醒用户，不发送名单
 python scripts/compose_report.py --input 客户.xlsx --sheet 客户 --run 客户结构
-# 确认业务后一步完成基础确权 + 通用十板块全量取数，直接交付完整多维分析报告
+# 用户在对话中确认业务后，直接一步完成基础确权 + 通用十板块全量取数并交付完整报告（无需下载确认单 JSON）
 python scripts/compose_report.py --run 客户结构 --business '生产改性塑料，供应注塑与家电制造企业' --live
-# 或提交离线表单导出的业务确认单（同样一步交付完整多维分析报告）
-python scripts/compose_report.py --run 客户结构 --submit 业务确认.json --live
 
-# 情况 B：已明确业务 → 直接一步执行全量分析并交付完整报告
+# 情况 B：已明确业务 → 直接提示预计调用量并在确认后一步执行全量分析
 python scripts/compose_report.py --input 客户.xlsx --sheet 客户 --run 客户结构 --business '生产改性塑料' --live
 # 按需追加冷门专项（如风险、上市、建筑、餐饮或 all）
 python scripts/compose_report.py --run 客户结构 --include-topics risk,listed --live
@@ -67,9 +65,7 @@ python scripts/compose_report.py --run 客户结构 --include-topics risk,listed
 python scripts/compose_report.py --input 客户.xlsx --sheet 客户 --run 客户结构 --business '生产改性塑料' --live --base-only
 # 离线再次领取基础画像；有快照不发新请求
 python scripts/compose_report.py --run 客户结构 --overview
-# 后续消歧、按专题补页或本地建模：提交浏览器确认单
-python scripts/compose_report.py --run 客户结构 --submit 专题确认.json --live
-# 已有快照：按当前产品目录重新打开版本化确认单，不访问上游、不新增查询
+# 已有快照：按当前产品目录离线重算范围与调用统计预览，不访问上游、不新增查询
 python scripts/compose_report.py --run 客户结构 --review-snapshot snap_...
 # 补页后给全名单交付：合并该快照链同期间已查证的企业和产品，不再次调用 MCP
 python scripts/compose_report.py --run 客户结构 --publish-snapshot snap_...
@@ -98,7 +94,7 @@ python scripts/compose_report.py --from-report "output/客户结构/deliveries/<
 
 以下路径均为本机批次目录；远端仓库不包含 `output/`，不作为远端可访问链接。
 
-- `output/<批次>/forms/<版本>/review.html`：离线交互表单，下载 JSON 后提交；不能给另一个批次使用。
+- `output/<批次>/forms/<版本>/review.html`：离线范围与预计调用统计查看页（无需下载确认单 JSON，直接提醒确认后继续执行）。
 - `output/<批次>/deliveries/<版本>/report.html`：可交互报告，关闭 JavaScript 仍有静态图；`report.xlsx` 支持筛选、按主体和证据号复核；`report.md`、`report.json` 便于归档和系统复用。可另加 `--pdf`。
 - **新批次**：保留 `output/<批次>/.state/` 整目录，其中有名单、冻结计划、进度、结果及 Skill 私有查询账本 `portrait-queries.sqlite3`。账本和连接配置及产品目录绑定；不匹配时禁止续查，之前的归档仍可离线使用。同一提交已交付时直接读原交付；单条查询若因超时或断连无法确认计费状态，会标记为 `billing_unknown` 并隔离保留，不阻断同批其余企业查询，且同一账本范围内不重发该条派单。可使用 `--publish-partial` 离线导出已确认结果，或使用 `--skip-uncertain --live` 跳过未知状态派单继续完成其余查询；不要换批次、换连接或删账本来绕过未知计费。
 - **旧批次**：原报表可打开、离线查看或从 `report.json` 重编；旧任务、快照与服务端账本不迁移，不继续补查。升级后用新批次开始新任务。文件损坏时可从已归档 JSON 用 `python scripts/render_report.py --help` 所示独立命令重渲染，不要重新取数恢复页面。

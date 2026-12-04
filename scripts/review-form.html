@@ -16,7 +16,7 @@
 <details id="identity" hidden><summary>核对简称或歧义（不会自动取第一条）</summary><div id="pending"></div></details></section>
 <section id="discovery" hidden><h2>03　针对业务的补充发现</h2><p>这是基础画像以外的分析。H 是同时命中两项的企业数，K 是所述范围可判断的企业数，N 是已确认企业总数。未披露不算没有。</p><div id="patterns"></div><div id="questions"></div></section>
 <section id="followup" hidden><h2>后续分析范围</h2><details id="cohort-list"><summary>查看可选客群及依据</summary><div id="cohorts"></div></details>
-<div id="options" hidden><p>标为“深入”才会提交；仅概览和跳过均不增加旷湖查询。可缩小企业范围，或按实际业务自定义组合。</p><div id="choices"></div><button class="sub" id="add" type="button">添加自定义客群与专题</button><div class="line"><label>开始月<input id="start" type="month"></label><label>结束月<input id="end" type="month"></label><label>可知截点<input id="cutoff" type="date"></label></div><details><summary>调用与展开上限</summary><div id="caps" class="line"></div></details></div>
+<div id="options" hidden><p>标为“深入”才会纳入预计统计与后续查询；仅概览和跳过均不增加旷湖查询。可缩小企业范围，或按实际业务自定义组合。</p><div id="choices"></div><button class="sub" id="add" type="button">添加自定义客群与专题</button><div class="line"><label>开始月<input id="start" type="month"></label><label>结束月<input id="end" type="month"></label><label>可知截点<input id="cutoff" type="date"></label></div><div id="estimate-box" class="group"><strong id="estimate-summary">预计调用统计：请先勾选至少一项“深入”专题与企业</strong><p id="estimate-note" class="hint">仅作统计提示，系统不做硬性调用拦截；核对范围后直接在对话中回复确认即可执行，无需下载确认单 JSON。</p><button class="sub" id="fill-estimate" type="button" hidden>按预计一键填入参考调用数</button></div><details><summary>调用统计参考与展开深度（不做硬性拦截）</summary><div id="caps" class="line"></div></details></div>
 <details id="custom"><summary>添加用户定义的客群（本地记录，不自动取数）</summary><div id="labels"></div><button class="sub" id="newgroup" type="button">添加用户分组</button></details>
 <div id="modelbox" hidden><label for="modelTask">建模问题</label><select id="modelTask"><option value="none">描述统计，不建模</option><option value="cluster">寻找可复现的客户群</option><option value="association">检验重复出现的业务标签组合</option><option value="classify">验证独立可核实的历史类别</option><option value="regress">验证同单位的历史数值</option></select><details><summary>特征、来源、目标与切分（JSON）</summary><p id="local"></p><textarea id="modelConfig" rows="4" spellcheck="false">{}</textarea></details></div></section></div>
 <section id="guide" hidden><h2>05　希望验证什么？</h2><label for="method">模型方法</label><select id="method"></select><p id="gate"></p>
@@ -31,7 +31,7 @@
 <label><input id="authorizeLocalTarget" type="checkbox"> 我确认有权在本机用这些历史字段与目标做本次分析</label>
 <p>目标列、结果日期和特征可知日期不能用作自变量。需要额外文件、按集团留出或更精细的字段定义，可改用上方高级配置。</p></fieldset></section>
 <p class="hint">运行基础查证时，只有名单行号、企业名称或信用代码发给画像 MCP。深查追加所选企业标识、专题、产品和期间；业务原文、客户标签及 CRM 指标不发送。</p>
-<section><h2>保存本次选择</h2><p>本页面离线工作，不上传名单。下载确认单后交回 Skill 继续；放弃则不执行。</p><button type="submit">下载确认单 JSON</button><output id="feedback" aria-live="polite"></output></section></form></main><script type="application/json" id="context">@@CONTEXT@@</script><script>
+<section><h2>确认本次选择</h2><p>本页面仅用于离线查看分析范围与预计调用统计，无需下载确认单 JSON。核对无误后直接在对话中回复确认即可继续执行。</p><button type="submit">生成确认提醒摘要</button><output id="feedback" aria-live="polite"></output></section></form></main><script type="application/json" id="context">@@CONTEXT@@</script><script>
 'use strict';const ctx=JSON.parse(document.getElementById('context').textContent), $=id=>document.getElementById(id); const el=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n};const opt=(s,v,t,selected=false)=>s.add(new Option(t,v,false,selected));const vals=s=>Array.from(s.selectedOptions,o=>o.value);const titled=(box,label,node)=>{const l=el('label',label);l.append(node);box.append(l);return node};const subjectBox=(ids,available=ids)=>{const n=el('select');n.multiple=true;const selected=new Set(ids);for(const id of available)if(id in ctx.subjects)opt(n,id,ctx.subjects[id],selected.has(id));return n}; const choices=[],groups=[],decisions=[];const ids=Object.keys(ctx.subjects), hasSnapshot=Boolean(ctx.snapshot_id);
 $('business').value=ctx.business||'';$('goal').value=ctx.goal||'';$('status').textContent=hasSnapshot?`原始 ${ctx.row_count} 行 · 已核实 ${ids.length} 家独立企业`:`原始 ${ctx.row_count} 行 · 待填写您公司的主要产品或服务`;$('after').hidden=!hasSnapshot;$('local').textContent='仅可用已授权的本地列：'+(ctx.local_columns.join('、')||'无')+'。历史特征需能证明在截点前已知；没有目标不训练监督模型。';
 if(ctx.business_hint){$('business-hint').textContent=ctx.business_hint;$('business-hint').hidden=false}
@@ -48,8 +48,64 @@ if(hasSnapshot&&(dpatterns.length||dquestions.length)){const pbox=$('patterns');
   if(evs.length)sd.append(el('p','证据：'+evs.slice(0,30).join('、')+(evs.length>30?` 等 ${evs.length} 条`:'')));
   b.append(sd);pbox.append(b)}
 if(dquestions.length){const b=el('div');b.className='group';b.append(el('strong','可补充说明的问题'));for(const q of dquestions)b.append(el('p','· '+q));b.append(el('p','可在 01「您想从名单里了解什么」补充。这些问题不会自动追加查询。'));$('questions').append(b)}}
-const capNames={max_targets:'企业数',max_calls:'总调用次数',max_page_size:'每页条数',max_pages_per_view:'每个查询最多页数',max_child_keys:'每主体/期间子项目数',max_months_per_entity:'每企业月数'};for(const [k,t] of Object.entries(capNames)){const n=el('input');n.type='number';n.min=1;n.step=1;n.id=k;n.value=ctx.limits[k]||ctx.period[k];titled($('caps'),t,n)};$('start').value=ctx.period.start_month;$('end').value=ctx.period.end_month;$('cutoff').value=ctx.period.observation_cutoff;
-function choice(r){const b=el('div');b.className='group';const mode=el('select');for(const [v,t] of [['overview','不查询'],['deep','深入'],['skip','跳过']])opt(mode,v,t);if(r.question)b.append(el('strong',r.question));if(r.reason)b.append(el('p',r.reason));titled(b,'本项处理',mode);const key=el('input');key.value=r.cohort_key||'';key.maxLength=80;titled(b,'客群名',key);const topic=el('select');for(const [k,t] of Object.entries(ctx.topics))opt(topic,k,t.label,k===r.topic);titled(b,'专题',topic);const products=el('select');products.multiple=true;const fill=(selected=[])=>{products.replaceChildren();for(const [id,v] of Object.entries(ctx.topics[topic.value].products))opt(products,id,v,selected.includes(id))};fill(r.product_ids);topic.onchange=()=>fill();titled(b,'数据产品（可多选）',products);const avail=r.subject_ids||ids;const pick=subjectBox(r.subject_ids||[],avail);titled(b,'企业范围（可多选）',pick);$('choices').append(b);choices.push({mode,key,topic,products,pick})}
+const capNames={max_targets:'参考企业数（仅提示）',max_calls:'参考总调用次数（仅提示）',max_page_size:'每页条数',max_pages_per_view:'每个查询页数',max_child_keys:'每主体/期间子项目数',max_months_per_entity:'每企业月数'};for(const [k,t] of Object.entries(capNames)){const n=el('input');n.type='number';n.min=1;n.step=1;n.id=k;n.value=ctx.limits[k]||ctx.period[k];titled($('caps'),t,n)};$('start').value=ctx.period.start_month;$('end').value=ctx.period.end_month;$('cutoff').value=ctx.period.observation_cutoff;
+const pmeta=ctx.product_meta||{};let lastEstimate={calls:0,subjects:0,products:0};
+function computeEstimate(){
+  const start=$('start').value||'',end=$('end').value||'';
+  let monthSpan=1,yearsCount=1;
+  if(/^\d{4}-\d{2}$/.test(start)&&/^\d{4}-\d{2}$/.test(end)){
+    const sy=Number(start.slice(0,4)),sm=Number(start.slice(5,7)),ey=Number(end.slice(0,4)),em=Number(end.slice(5,7));
+    monthSpan=Math.max(0,(ey-sy)*12+(em-sm)+1);yearsCount=Math.max(0,ey-sy+1);
+  }
+  const maxM=Math.max(1,Number($('max_months_per_entity').value)||1);
+  const cappedM=Math.max(0,Math.min(monthSpan,maxM)),cappedY=Math.max(0,Math.min(yearsCount,maxM));
+  const pages=Math.max(1,Number($('max_pages_per_view').value)||1);
+  const childKeys=Math.max(1,Number($('max_child_keys').value)||1);
+  const prodSubjs=new Map(),allSubjs=new Set(),chosen=new Set();
+  for(const c of choices){
+    if(c.mode.value!=='deep')continue;
+    const sids=vals(c.pick),pids=vals(c.products);
+    for(const sid of sids)allSubjs.add(sid);
+    for(const pid of pids){
+      chosen.add(pid);
+      if(!prodSubjs.has(pid))prodSubjs.set(pid,new Set());
+      for(const sid of sids)prodSubjs.get(pid).add(sid);
+      const parent=(pmeta[pid]||{}).parent_product_id;
+      if(parent){if(!prodSubjs.has(parent))prodSubjs.set(parent,new Set());for(const sid of sids)prodSubjs.get(parent).add(sid)}
+    }
+  }
+  let total=0;
+  for(const [pid,sset] of prodSubjs.entries()){
+    const m=pmeta[pid]||{},n=sset.size;
+    if(m.parent_product_id&&chosen.has(pid))total+=m.paged?n*childKeys*pages:n*childKeys;
+    else if(m.monthly)total+=n*cappedM;
+    else if(m.yearly)total+=n*cappedY;
+    else if(m.paged)total+=n*pages;
+    else total+=n;
+  }
+  return {calls:total,subjects:allSubjs.size,products:prodSubjs.size};
+}
+function refreshEstimate(){
+  lastEstimate=computeEstimate();
+  const sum=$('estimate-summary'),note=$('estimate-note'),btn=$('fill-estimate');
+  if(!lastEstimate.calls){
+    sum.textContent='预计调用统计：尚未选中任何“深入”项（0 次调用）';
+    note.textContent='仅作统计提示，系统不做硬性调用拦截；确认后直接在对话中回复即可继续执行，无需下载确认单 JSON。';
+    btn.hidden=true;return;
+  }
+  const curCalls=Number($('max_calls').value)||0,curTargets=Number($('max_targets').value)||0;
+  sum.textContent=`预计调用统计：约 ${lastEstimate.calls.toLocaleString('zh-CN')} 次调用（涉及 ${lastEstimate.subjects} 家独立企业 · ${lastEstimate.products} 项数据产品）`;
+  if(lastEstimate.calls>curCalls||lastEstimate.subjects>curTargets){
+    note.textContent=`当前参考值为 ${curCalls.toLocaleString('zh-CN')} 次调用 / ${curTargets} 家企业（低于预计值）。系统仅统计提示不会拦截，也可点下方按钮一键填入参考值；确认后直接在对话中回复即可，无需下载确认单 JSON。`;
+    btn.hidden=false;
+  }else{
+    note.textContent='参考值已覆盖当前预计规模（系统仅作统计提示，不做硬性拦截）；确认范围无误后直接在对话中回复即可，无需下载确认单 JSON。';
+    btn.hidden=true;
+  }
+}
+$('fill-estimate').onclick=()=>{if(lastEstimate.calls>0){$('max_calls').value=String(lastEstimate.calls);$('max_targets').value=String(Math.max(Number($('max_targets').value)||1,lastEstimate.subjects));refreshEstimate()}};
+for(const cid of ['start','end','max_calls','max_targets','max_pages_per_view','max_child_keys','max_months_per_entity'])$(cid).addEventListener('input',refreshEstimate);
+function choice(r){const b=el('div');b.className='group';const mode=el('select');for(const [v,t] of [['overview','不查询'],['deep','深入'],['skip','跳过']])opt(mode,v,t);if(r.question)b.append(el('strong',r.question));if(r.reason)b.append(el('p',r.reason));titled(b,'本项处理',mode);const key=el('input');key.value=r.cohort_key||'';key.maxLength=80;titled(b,'客群名',key);const topic=el('select');for(const [k,t] of Object.entries(ctx.topics))opt(topic,k,t.label,k===r.topic);titled(b,'专题',topic);const products=el('select');products.multiple=true;const fill=(selected=[])=>{products.replaceChildren();for(const [id,v] of Object.entries(ctx.topics[topic.value].products))opt(products,id,v,selected.includes(id));refreshEstimate()};fill(r.product_ids);topic.onchange=()=>fill();mode.onchange=refreshEstimate;products.onchange=refreshEstimate;titled(b,'数据产品（可多选）',products);const avail=r.subject_ids||ids;const pick=subjectBox(r.subject_ids||[],avail);pick.onchange=refreshEstimate;titled(b,'企业范围（可多选）',pick);$('choices').append(b);choices.push({mode,key,topic,products,pick});refreshEstimate()}
 let initialized=false;
 function change(){
   const mode=$('mode').value,research=hasSnapshot&&['model','deep'].includes(mode);
@@ -57,6 +113,7 @@ function change(){
   $('followup').hidden=!research;$('options').hidden=mode!=='deep';$('modelbox').hidden=!research;
   $('identity').hidden=mode!=='resolve';$('identity').open=mode==='resolve';
   if(mode==='deep'&&!initialized){for(const r of ctx.suggestions)choice(r);initialized=true}
+  refreshEstimate();
 }
 $('mode').onchange=change;$('add').onclick=()=>choice({});$('newgroup').onclick=()=>{const b=el('div');b.className='group';const key=el('input');titled(b,'用户客群名',key);const pick=subjectBox([],ids);titled(b,'成员',pick);$('labels').append(b);groups.push({key,pick})};
 $('review').onsubmit=evt=>{evt.preventDefault();try{const business=$('business').value.trim();
@@ -66,8 +123,13 @@ if(['deep','model'].includes(mode)){a.user_groups=groups.map(g=>({cohort_key:g.k
 if(['model','deep'].includes(mode)){a.models={...JSON.parse($('modelConfig').value||'{}'),task:$('modelTask').value};if(mode==='model'&&a.models.task==='none')throw Error('请先指定建模问题。')}
 if(['deep','model'].includes(mode) && a.models) applyModelChoices(a.models);
 if(mode==='deep'){a.selections=choices.filter(c=>c.mode.value==='deep').map(c=>({cohort_key:c.key.value.trim(),topic:c.topic.value,subject_ids:vals(c.pick),product_ids:vals(c.products)}));if(!a.selections.length||a.selections.some(s=>!s.cohort_key||!s.subject_ids.length||!s.product_ids.length))throw Error('深入项须选择客群、企业及产品。');a.limits=Object.fromEntries(Object.keys(ctx.limits).map(k=>[k,Number($(k).value)]));a.period={start_month:$('start').value,end_month:$('end').value,observation_cutoff:$('cutoff').value,max_months_per_entity:Number($('max_months_per_entity').value)}}
-a.form_id=ctx.form_id;
-const url=URL.createObjectURL(new Blob([JSON.stringify(a,null,2)],{type:'application/json;charset=utf-8'})),link=el('a');link.href=url;link.download=ctx.run_key+'-'+mode+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);$('feedback').className='';$('feedback').textContent='已导出 '+link.download+'。将这个文件交回 Skill 继续。'}catch(e){$('feedback').className='error';$('feedback').textContent='未导出：'+e.message}};
+const est=mode==='deep'?computeEstimate():{calls:0,subjects:ids.length,products:0};
+const summaryLines=[
+  `批次：${ctx.run_key}｜模式：${mode}｜业务：${business}`,
+  mode==='deep'?`预计调用统计：约 ${est.calls.toLocaleString('zh-CN')} 次调用（涉及 ${est.subjects} 家独立企业 · ${est.products} 项产品，仅统计提示不做硬性拦截）`:`当前名单：原始 ${ctx.row_count} 行（仅统计提示，不做硬性拦截）`,
+  '无需下载确认单 JSON，请直接在对话中回复确认上述范围即可继续执行。'
+];
+$('feedback').className='';$('feedback').textContent=summaryLines.join('\n')}catch(e){$('feedback').className='error';$('feedback').textContent='请先补全：'+e.message}};
 const removals = el('select'); removals.multiple = true;
 for(const [key,name] of Object.entries(ctx.confirmed_rows||{})) opt(removals,key,`${key} · ${name}`);
 if(removals.options.length)titled($('pending'),'排除已确权的原始行（可选、多选；同企其他行保留）',removals);

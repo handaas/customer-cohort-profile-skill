@@ -274,10 +274,12 @@ def _text(
     return text
 
 
-def _integer(value: Any, field: str, minimum: int, maximum: int) -> int:
+def _integer(value: Any, field: str, minimum: int, maximum: Optional[int] = None) -> int:
     if not _is_int(value):
         _bad(f"{field} 必须是整数。")
-    if value < minimum or value > maximum:
+    if value < minimum or (maximum is not None and value > maximum):
+        if maximum is None:
+            _bad(f"{field} 必须大于等于 {minimum}。")
         _bad(f"{field} 必须在 {minimum}..{maximum} 之间。")
     return value
 
@@ -291,8 +293,7 @@ def _limits(value: Any) -> Dict[str, int]:
     _exact_keys(obj, LIMIT_KEYS, "limits")
     result: Dict[str, int] = {}
     for key in LIMIT_KEYS:
-        low, high = LIMIT_BOUNDS[key]
-        result[key] = _integer(obj[key], f"limits.{key}", low, high)
+        result[key] = _integer(obj[key], f"limits.{key}", 1)
     return result
 
 
@@ -316,7 +317,6 @@ def _period(value: Any) -> Dict[str, Any]:
         obj["max_months_per_entity"],
         "period.max_months_per_entity",
         1,
-        120,
     )
     return {
         "start_month": start,
@@ -389,15 +389,15 @@ class Planner:
         batch_key = _text(
             data["batch_key"], "batch_key", minimum=14, maximum=70, pattern=BATCH_KEY_RE
         )
-        chunk_count = _integer(data["chunk_count"], "chunk_count", 1, MAX_CHUNKS)
-        chunk_index = _integer(data["chunk_index"], "chunk_index", 1, MAX_CHUNKS)
+        chunk_count = _integer(data["chunk_count"], "chunk_count", 1)
+        chunk_index = _integer(data["chunk_index"], "chunk_index", 1)
         if chunk_index > chunk_count:
             _bad("chunk_index 不能大于 chunk_count。")
         rows = data["rows"]
         if not isinstance(rows, list):
             _bad("rows 必须是数组。")
-        if len(rows) < 1 or len(rows) > MAX_ROWS_PER_CHUNK:
-            _bad(f"rows 每块必须在 1..{MAX_ROWS_PER_CHUNK} 行之间。")
+        if len(rows) < 1:
+            _bad("rows 每块至少包含 1 行。")
 
         canonical_rows = [self._canonical_input_row(row) for row in rows]
         ordered_rows = sorted(canonical_rows, key=lambda row: pack(row))
@@ -494,15 +494,6 @@ class Planner:
                             )
                         )
                     continue
-                if total >= MAX_ROSTER_ROWS:
-                    rejected.append(
-                        self._rejection(
-                            row_id,
-                            "row_limit_exceeded",
-                            f"名单最多接收 {MAX_ROSTER_ROWS} 行，本行未登记。",
-                        )
-                    )
-                    continue
                 db.execute(
                     "INSERT INTO roster_rows (roster_id, tenant, row_id, body, created_at) "
                     "VALUES (?, ?, ?, ?, ?)",
@@ -523,7 +514,6 @@ class Planner:
             complete = (
                 len(present) == chunk_count
                 and all(count == 0 for count in present.values())
-                and total <= MAX_ROSTER_ROWS
             )
 
             snapshot_id: Optional[str] = None
@@ -783,8 +773,7 @@ class Planner:
                 )
 
             blockers: List[Dict[str, str]] = []
-            self._limit_blockers(blockers, limits, unique_count, products)
-            self._estimate_overflow_blockers(blockers, raw_estimates)
+            advisories = self._limit_advisories(limits, unique_count, products)
             plan = self._build_plan(
                 stage="base",
                 roster_id=roster_id,
@@ -793,6 +782,7 @@ class Planner:
                 limits=limits,
                 product_specs=products,
                 blockers=blockers,
+                advisories=advisories,
                 scope={
                     "row_count": len(rows),
                     "topic_keys": [],
@@ -823,8 +813,8 @@ class Planner:
         _exact_keys(data, ("snapshot_id", "decisions", "limits"), "args")
         parent_id = _text(data["snapshot_id"], "snapshot_id", minimum=13, maximum=69, pattern=SNAPSHOT_ID_RE)
         limits = _limits(data["limits"])
-        if not isinstance(data["decisions"], list) or not 1 <= len(data["decisions"]) <= 2_000:
-            _bad("decisions 必须在 1..2000 条之间。")
+        if not isinstance(data["decisions"], list) or not data["decisions"]:
+            _bad("decisions 至少需要 1 条。")
         decisions = self._validate_decisions(data["decisions"])
         cache_key = digest(["resolution", parent_id, decisions, limits])
 
@@ -883,11 +873,10 @@ class Planner:
             blockers = []
             if not count:
                 blockers.append({"code": "no_applicable_subjects", "message": "排除或已有确权已记录在本快照，无需执行上游查询。"})
-            self._limit_blockers(blockers, limits, count, products)
-            self._estimate_overflow_blockers(blockers, raw_estimates)
+            advisories = self._limit_advisories(limits, count, products)
             plan = self._build_plan(
                 stage="resolution", roster_id=roster_id, snapshot_id=sid, frozen_args=data,
-                limits=limits, product_specs=products, blockers=blockers,
+                limits=limits, product_specs=products, blockers=blockers, advisories=advisories,
                 scope={"row_count": self._roster_row_count(db, tenant, roster_id),
                        "subject_count": count, "unique_subject_count": count,
                        "topic_keys": [], "product_ids": list(product_ids)},
@@ -983,8 +972,8 @@ class Planner:
         limits = _limits(data["limits"])
         period = _period(data["period"])
         selections = data["selections"]
-        if not isinstance(selections, list) or not (1 <= len(selections) <= 100):
-            _bad("selections 必须在 1..100 条之间。")
+        if not isinstance(selections, list) or not selections:
+            _bad("selections 至少需要 1 条。")
         normalized_selections = self._validate_selections(selections)
 
         with self.store.tx(write=True) as db:
@@ -1164,26 +1153,8 @@ class Planner:
                 )
 
             unique_subject_count = len(all_subjects)
-            if unique_subject_count > 100_000 or subject_count > 100_000:
-                _bad(
-                    "专题主体数超过单计划 100000 上限，请拆分计划或缩小主体集合。",
-                    "invalid_argument",
-                )
             entity_month_count = unique_subject_count * capped_months
-            if entity_month_count > 10_000_000:
-                _bad(
-                    "企业月份数超过单计划上限，请缩短观察期或拆分计划。",
-                    "invalid_argument",
-                )
-            if unique_subject_count > limits["max_targets"]:
-                blockers.append(
-                    {
-                        "code": "subject_limit_exceeded",
-                        "message": "已确权主体数超过 max_targets，请缩小专题主体集合或提高上限。",
-                    }
-                )
-            self._limit_blockers(blockers, limits, unique_subject_count, products)
-            self._estimate_overflow_blockers(blockers, raw_estimates)
+            advisories = self._limit_advisories(limits, unique_subject_count, products)
 
             scope = {
                 "row_count": self._roster_row_count(db, tenant, roster_id),
@@ -1210,6 +1181,7 @@ class Planner:
                 limits=limits,
                 product_specs=products,
                 blockers=blockers,
+                advisories=advisories,
                 scope=scope,
                 period=period,
                 business_scope_hash=None,
@@ -1236,8 +1208,8 @@ class Planner:
             if topic not in PRODUCT_IDS_BY_TOPIC:
                 _bad("selections[].topic 不是受支持的专题。")
             subject_ids = obj["subject_ids"]
-            if not isinstance(subject_ids, list) or not (1 <= len(subject_ids) <= 5_000):
-                _bad("selections[].subject_ids 必须在 1..5000 个之间。")
+            if not isinstance(subject_ids, list) or not subject_ids:
+                _bad("selections[].subject_ids 至少需要 1 个主体。")
             normalized_subjects: List[str] = []
             seen_subjects: set[str] = set()
             for subject_id in subject_ids:
@@ -1355,61 +1327,41 @@ class Planner:
         return {
             "product_id": product_id,
             "routing_key": str(route.get("topic")),
-            "estimated_calls": min(max(0, int(estimated)), MAX_CALLS),
-            "max_calls": min(
-                max(1, int(maximum)), MAX_CALLS, max(limits["max_calls"], 1)
-            ),
+            "estimated_calls": max(0, int(estimated)),
+            "max_calls": max(1, int(maximum)),
             "note": self._note(note),
         }
 
-    def _limit_blockers(
-        self,
-        blockers: List[Dict[str, str]],
+    @staticmethod
+    def _limit_advisories(
         limits: Dict[str, int],
         unique_subject_count: int,
         products: Sequence[Dict[str, Any]],
-    ) -> None:
-        estimated_calls = 0
-        for product in products:
-            estimated_calls += int(product["estimated_calls"])
-            if int(product["estimated_calls"]) > limits["max_calls"]:
-                blockers.append(
-                    {
-                        "code": "call_limit_insufficient",
-                        "message": "该产品预计调用数超过 max_calls，请提高上限或缩小范围。",
-                        "product_id": str(product["product_id"]),
-                    }
-                )
+    ) -> List[Dict[str, str]]:
+        """Record call/subject counts purely as statistical prompts without blocking execution."""
+        advisories: List[Dict[str, str]] = []
+        estimated_calls = sum(int(product["estimated_calls"]) for product in products)
         if estimated_calls > limits["max_calls"]:
-            blockers.append(
+            advisories.append(
                 {
-                    "code": "call_limit_insufficient",
-                    "message": "预计调用总数超过 max_calls，请提高上限或缩小名单/专题范围。",
+                    "code": "call_estimate_notice",
+                    "message": (
+                        f"预计调用总数 {estimated_calls} 次，高于当前参考值 {limits['max_calls']} 次"
+                        "（仅统计提示，不阻断执行）。"
+                    ),
                 }
             )
         if unique_subject_count > limits["max_targets"]:
-            # Callers add their own specific subject_limit blocker; avoid duplicates.
-            if not any(item["code"] == "subject_limit_exceeded" for item in blockers):
-                blockers.append(
-                    {
-                        "code": "subject_limit_exceeded",
-                        "message": "主体数超过 max_targets，请提高上限或缩小范围。",
-                    }
-                )
-
-    @staticmethod
-    def _estimate_overflow_blockers(
-        blockers: List[Dict[str, str]], raw_estimates: Dict[str, int]
-    ) -> None:
-        for product_id, estimated in raw_estimates.items():
-            if estimated > MAX_CALLS:
-                blockers.append(
-                    {
-                        "code": "call_limit_insufficient",
-                        "message": "预计调用数超过单产品调用上限，执行只能按上限截断；请缩小范围。",
-                        "product_id": product_id,
-                    }
-                )
+            advisories.append(
+                {
+                    "code": "subject_count_notice",
+                    "message": (
+                        f"涉及已确权主体 {unique_subject_count} 家，高于当前参考值 {limits['max_targets']} 家"
+                        "（仅统计提示，不阻断执行）。"
+                    ),
+                }
+            )
+        return advisories
 
     def _build_plan(
         self,
@@ -1421,19 +1373,19 @@ class Planner:
         limits: Dict[str, int],
         product_specs: Sequence[Dict[str, Any]],
         blockers: List[Dict[str, str]],
+        advisories: Sequence[Dict[str, str]] = (),
         scope: Dict[str, Any],
         period: Optional[Dict[str, Any]],
         business_scope_hash: Optional[str],
         analysis_scope_hash: Optional[str],
     ) -> Dict[str, Any]:
         products = list(product_specs)
-        estimated_calls = min(
-            sum(int(product["estimated_calls"]) for product in products),
-            MAX_CALLS,
-        )
-        max_calls = min(
-            limits["max_calls"],
+        estimated_calls = sum(int(product["estimated_calls"]) for product in products)
+        max_calls = max(
+            estimated_calls,
             sum(int(product["max_calls"]) for product in products),
+            int(limits["max_calls"]),
+            1,
         )
         ttl_value = self.settings.plan_ttl
         ttl = int(900 if ttl_value is None else ttl_value)
@@ -1469,10 +1421,11 @@ class Planner:
                 "products": products,
             },
             "limits": limits,
+            "advisories": list(advisories),
             "human_summary": {
                 "headline": self._headline(stage, scope, len(products))[:200],
                 "bullets": self._bullets(
-                    scope, limits, estimated_calls, max_calls, expires_at, blockers
+                    scope, limits, estimated_calls, max_calls, expires_at, blockers, advisories
                 ),
             },
             "blockers": blockers[:100],
@@ -1565,6 +1518,7 @@ class Planner:
         max_calls: int,
         expires_at: str,
         blockers: Sequence[Dict[str, str]],
+        advisories: Sequence[Dict[str, str]] = (),
     ) -> List[str]:
         subject_text = (
             f"去重主体 {scope['unique_subject_count']}"
@@ -1574,12 +1528,15 @@ class Planner:
         bullets = [
             f"范围：{scope.get('row_count', 0)} 行、{subject_text}；"
             f"产品 {len(scope.get('product_ids', []))} 项。",
-            f"调用：预计 {estimated_calls} 次，执行硬上限 {max_calls} 次；"
-            f"主体上限 {limits['max_targets']}。",
+            f"调用统计：预计 {estimated_calls} 次（仅统计提示，不做硬性拦截）；"
+            f"参考调用数 {limits['max_calls']} 次，参考主体数 {limits['max_targets']} 家。",
             f"计划有效期至 {expires_at}。",
-            "本工具只冻结范围与调用上限，不触发上游请求。",
-            "达到分页、父子键或调用上限时停止并标记部分覆盖，不以截断结果冒充全量。",
+            "本工具只冻结分析范围并统计预计调用量，不触发上游请求。",
         ]
+        for item in advisories:
+            msg = item.get("message")
+            if msg:
+                bullets.append(str(msg))
         if blockers:
             bullets.append(f"当前有 {len(blockers)} 个阻断项，计划不可执行；请修正范围或名单。")
         return [item[:300] for item in bullets[:20]]

@@ -20,7 +20,7 @@ BUSINESS_ERROR = '请写您公司提供的具体产品或服务，例如“生�
 
 
 def default_limits(n):
-    return dict(max_targets=min(100000, max(n, 1)), max_calls=min(100000, max(n * 7, 12)),
+    return dict(max_targets=max(n, 1), max_calls=max(n * 7, 12),
                 max_page_size=10, max_pages_per_view=1, max_child_keys=3)
 
 
@@ -39,7 +39,7 @@ def full_analysis_period(today=None):
         start_month=f'{start_year:04d}-01',
         end_month=f'{ref.year:04d}-{ref.month:02d}',
         observation_cutoff=ref.isoformat(),
-        max_months_per_entity=min(120, max(1, months)),
+        max_months_per_entity=max(1, months),
     )
 
 
@@ -137,39 +137,26 @@ def build_full_topic_scope(subject_ids, request, *, topics=UNIVERSAL_TOPICS, per
     target_topics = resolve_full_topics((), base_topics=topics)
     if not target_topics:
         raise SkillError('全量分析专题列表为空。')
-    chunk_size = 5000
-    chunks = [clean_ids[i:i + chunk_size] for i in range(0, len(clean_ids), chunk_size)]
     selections = []
-    for idx, chunk in enumerate(chunks, 1):
-        cohort_key = '全体已确权客户' if len(chunks) == 1 else f'全体已确权客户-{idx}'
-        for topic in target_topics:
-            pids = sorted(pid for pid, route in ROUTES.items() if route['topic'] == topic)
-            if pids:
-                selections.append({
-                    'cohort_key': cohort_key,
-                    'topic': topic,
-                    'subject_ids': chunk,
-                    'product_ids': pids,
-                })
-    if not 1 <= len(selections) <= 100:
-        raise SkillError(
-            f'全量专题组合数（{len(selections)}）超过单计划 100 条上限；请分批处理名单、改用 --base-only 先做基础画像，或在确认单中分批勾选专题。'
-        )
+    for topic in target_topics:
+        pids = sorted(pid for pid, route in ROUTES.items() if route['topic'] == topic)
+        if pids:
+            selections.append({
+                'cohort_key': '全体已确权客户',
+                'topic': topic,
+                'subject_ids': clean_ids,
+                'product_ids': pids,
+            })
     window = dict(period) if isinstance(period, dict) else full_analysis_period()
     base_limits = dict(request.get('limits') or default_limits(len(clean_ids)))
-    base_limits['max_targets'] = min(CAPS['max_targets'], max(int(base_limits.get('max_targets', 1)), len(clean_ids)))
+    base_limits['max_targets'] = max(int(base_limits.get('max_targets', 1)), len(clean_ids))
     estimated = _estimate_topic_calls(selections, window, base_limits)
     if topic_max_calls is not None:
-        if type(topic_max_calls) is not int or not 1 <= topic_max_calls <= CAPS['max_calls']:
-            raise SkillError(f'--topic-max-calls 必须为 1 至 {CAPS["max_calls"]} 之间的整数。')
+        if type(topic_max_calls) is not int or topic_max_calls < 1:
+            raise SkillError('--topic-max-calls 必须为大于等于 1 的整数。')
         chosen_calls = topic_max_calls
     else:
-        if estimated > CAPS['max_calls']:
-            raise SkillError(
-                f'全量专题预计需要 {estimated} 次调用，超过单计划上限 {CAPS["max_calls"]} 次；'
-                '请缩小名单规模、改用 --base-only 先做基础画像，或在确认单中分批勾选专题。'
-            )
-        chosen_calls = min(CAPS['max_calls'], max(estimated, int(base_limits.get('max_calls', 1)), 40))
+        chosen_calls = max(estimated, int(base_limits.get('max_calls', 1)), 40)
     topic_limits = limits({**base_limits, 'max_calls': chosen_calls})
     return {
         'business': request['business'],
@@ -187,10 +174,10 @@ def build_full_topic_scope(subject_ids, request, *, topics=UNIVERSAL_TOPICS, per
 
 def limits(value):
     if not isinstance(value, dict) or set(value) != set(CAPS):
-        raise SkillError('调用上限字段不完整；请重新导出确认单。')
-    for k, cap in CAPS.items():
-        if type(value[k]) is not int or not 1 <= value[k] <= cap:
-            raise SkillError('调用上限超出服务允许范围：' + k)
+        raise SkillError('调用参数字段不完整；请重新导出确认单。')
+    for k in CAPS:
+        if type(value[k]) is not int or value[k] < 1:
+            raise SkillError('调用参数必须为正整数：' + k)
     return value
 
 
@@ -227,7 +214,17 @@ def render_form(path, *, request, snapshot_id=None, views=None, report=None, bus
     payload = {'run_key': request['run_key'], 'input_digest': request['input_digest'], 'business': request['business'],
                'goal': request['goal'], 'snapshot_id': snapshot_id, 'limits': request['limits'],
                'period': request.get('full_period') or default_period(),
-               'local_columns': request.get('local_columns', []), 'topics': topics, 'pending': pending,
+               'local_columns': request.get('local_columns', []), 'topics': topics,
+               'product_meta': {
+                   pid: {
+                       'paged': _is_paged_product(pid),
+                       'monthly': _is_monthly_product(route),
+                       'yearly': _is_yearly_product(route),
+                       'parent_product_id': str((route.get('chain') or {}).get('parent_product_id') or '') if isinstance(route.get('chain'), dict) else '',
+                   }
+                   for pid, route in ROUTES.items()
+               },
+               'pending': pending,
                'subjects': {r['subject_id']:r['enterprise_name'] for r in views.get('subjects', []) if r['resolution_status'] in ('confirmed','deduplicated')},
                'suggestions': core.get('recommendations', []), 'cohorts': [r['description'] for r in core.get('cohorts', []) if r.get('description')],
                'row_count':request['row_count']}
@@ -288,8 +285,8 @@ def validate_submission(answer, request, snapshot_id, views):
         return result
     if mode == 'resolve':
         decisions = answer.get('decisions')
-        if not isinstance(decisions, list) or not decisions or len(decisions) > 2000:
-            raise SkillError('请提交 1 到 2000 个不同名单行的选择。')
+        if not isinstance(decisions, list) or not decisions:
+            raise SkillError('请至少提交 1 个名单行的选择。')
         candidates = {(c['row_id'], c['candidate_id']) for c in views['candidates']}
         row_ids = {r['row_id'] for r in views['identities']}
         seen, clean = set(), []
@@ -309,12 +306,12 @@ def validate_submission(answer, request, snapshot_id, views):
         if not isinstance(group, dict):
             raise SkillError('请检查客群成员格式。')
         ids = group.get('subject_ids')
-        if not isinstance(ids, list) or not ids or len(ids) > 5000 or any(not isinstance(s,str) or s not in subjects for s in ids):
-            raise SkillError('客群必须包含当前快照内已核实的企业，单组最多 5000 家。')
+        if not isinstance(ids, list) or not ids or any(not isinstance(s,str) or s not in subjects for s in ids):
+            raise SkillError('客群必须包含当前快照内已核实的企业。')
         return {'cohort_key':text(group.get('cohort_key'), '客群名',80), 'subject_ids':sorted(set(ids))}
     groups = answer.get('user_groups', [])
-    if not isinstance(groups, list) or len(groups) > 100:
-        raise SkillError('手动客群数量无效。')
+    if not isinstance(groups, list):
+        raise SkillError('手动客群格式无效。')
     result['user_groups'] = [membership(g) for g in groups]
     result['models'] = answer.get('models') or {'task':'none'}
     if not isinstance(result['models'], dict) or result['models'].get('task') not in ('none','cluster','association','classify','regress'):
@@ -324,8 +321,8 @@ def validate_submission(answer, request, snapshot_id, views):
         if requested or result['models']['task'] == 'none':
             raise SkillError('本地建模需要明确的建模目标，且不能附加取数。')
         return result
-    if not isinstance(requested, list) or not 1 <= len(requested) <= 100:
-        raise SkillError('专题深查须明确指定 1 到 100 个客群与专题组合。')
+    if not isinstance(requested, list) or not requested:
+        raise SkillError('专题深查须至少指定 1 个客群与专题组合。')
     checked = []
     for item in requested:
         group = membership(item)
@@ -345,6 +342,6 @@ def validate_submission(answer, request, snapshot_id, views):
         raise SkillError('可知截点须是有效日期。') from None
     if not period['start_month'] <= period['end_month'] <= cutoff.isoformat()[:7] or cutoff > date.today():
         raise SkillError('起止月顺序不符，或期间/可知截点晚于可用历史日期。')
-    if type(period['max_months_per_entity']) is not int or not 1 <= period['max_months_per_entity'] <= 120:
-        raise SkillError('每企业月份上限必须在 1 至 120 内。')
+    if type(period['max_months_per_entity']) is not int or period['max_months_per_entity'] < 1:
+        raise SkillError('每企业观察月数必须为大于等于 1 的整数。')
     return {**result,'selections':checked,'period':period,'limits':limits(answer.get('limits', request['limits']))}

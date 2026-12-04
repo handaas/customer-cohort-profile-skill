@@ -17,9 +17,9 @@ from pathlib import Path
 
 from common import DISCOVERY_EDITION, OVERVIEW_EDITION, OUTPUT, ROOT, ROUTES, VIEWS, SkillError, digest, now, output_path, read_json, write_json
 from forms import (
-    UNIVERSAL_TOPICS, build_full_topic_scope, default_limits, form_id,
-    full_analysis_period, limits, parse_extra_topics, question_business,
-    render_form, resolve_full_topics, text, validate_submission,
+    TOPICS, UNIVERSAL_TOPICS, _estimate_topic_calls, build_full_topic_scope,
+    default_limits, form_id, full_analysis_period, limits, parse_extra_topics,
+    question_business, render_form, resolve_full_topics, text, validate_submission,
 )
 from intake import detect_suspect_rows, identity_rows, load_roster, roster_business_hint
 
@@ -35,8 +35,8 @@ def parser():
     p.add_argument('--credit-column')
     p.add_argument('--local-column', action='append', default=[], help='明确允许留在本机的附加列；可重复')
     p.add_argument('--allow-model-file', type=Path, action='append', default=[], help='明确授权的额外本地建模文件；与确认单路径对应')
-    p.add_argument('--max-calls', type=int, help='基础阶段的原始接口调用总上限')
-    p.add_argument('--topic-max-calls', type=int, help='全量十板块专题阶段的原始接口调用总上限（默认按主体数与专题数自动估算）')
+    p.add_argument('--max-calls', type=int, help='基础阶段的参考调用数（仅统计提示，不做硬性拦截）')
+    p.add_argument('--topic-max-calls', type=int, help='全量十板块专题阶段的参考调用数（默认按主体数与专题数自动统计，不做硬性拦截）')
     p.add_argument('--base-only', action='store_true', help='仅执行基础确权（工商/标签/指标）并输出轻量基础画像，不自动拉取全量十板块专题')
     p.add_argument('--include-topics', action='append', default=[], help='在默认通用十板块全量基础上追加冷门专项（如 construction,food_chain,listed,risk 或 all）；可重复')
     mode = p.add_mutually_exclusive_group()
@@ -114,7 +114,8 @@ def intake(a, run, state):
         if rows is not None and digest(rows) != req['input_digest']:
             raise SkillError('本批名单已冻结。更换名单或授权列请另建批次。')
         if a.max_calls is not None and req['limits']['max_calls'] != a.max_calls:
-            raise SkillError('基础调用上限已冻结；请另开批次。')
+            req['limits'] = limits({**req['limits'], 'max_calls': a.max_calls})
+            write_json(request_path, req)
         if a.business and req['business'] and req['business'] != a.business.strip():
             raise SkillError('已冻结的批次不能用命令行改业务线；请使用确认单或另开批次。')
         if a.goal and req['goal'] and req['goal'] != a.goal.strip():
@@ -180,6 +181,34 @@ def _saved_scope(state, current):
             'user_groups': [{'cohort_key': k, 'subject_ids': sorted(ids)} for k, ids in groups.items()]}
 
 
+def _preview_call_estimate(request, views=None):
+    confirmed_ids = [
+        r['subject_id'] for r in (views or {}).get('subjects', [])
+        if r.get('resolution_status') in ('confirmed', 'deduplicated') and r.get('subject_id')
+    ]
+    n = len(confirmed_ids) or int(request.get('row_count') or 0)
+    sample_ids = confirmed_ids if confirmed_ids else [f'subj_{i:012d}' for i in range(1, n + 1)]
+    window = request.get('full_period') or full_analysis_period()
+    cap_limits = dict(request.get('limits') or default_limits(n))
+    def _est(topics):
+        sels = [
+            {'cohort_key': '全体', 'topic': t, 'subject_ids': sample_ids,
+             'product_ids': sorted(pid for pid, r in ROUTES.items() if r['topic'] == t)}
+            for t in topics
+        ]
+        sels = [s for s in sels if s['product_ids']]
+        return _estimate_topic_calls(sels, window, cap_limits) if sels and sample_ids else 0
+    base_calls = max(n * 4, 1) if n else 0
+    univ_calls = _est(UNIVERSAL_TOPICS)
+    all_calls = _est(tuple(TOPICS))
+    return {
+        'subject_count': n,
+        'base_calls': base_calls,
+        'full_universal_calls': univ_calls,
+        'full_all_calls': all_calls,
+    }
+
+
 def draft(run, request, current, views=None, build=None, *, rows=()):
     sid = current.get('snapshot_id')
     hint = roster_business_hint(rows) if not sid and question_business(request['business']) else None
@@ -191,8 +220,15 @@ def draft(run, request, current, views=None, build=None, *, rows=()):
     if not page.exists():
         render_form(page, request=request, snapshot_id=sid, views=views, report=build() if build else None,
                     business_hint=hint, suggested_exclusions=suspects)
+    est = _preview_call_estimate(request, views)
+    reminder = (
+        f"预计调用统计：基础查证约 {est['base_calls']} 次、通用十板块全量深查约 {est['full_universal_calls']} 次"
+        f"（含全部冷门专项约 {est['full_all_calls']} 次；仅统计提示，不做硬性限制）。"
+        "请直接在对话中确认业务与范围后执行，无需下载确认单 JSON。"
+    )
     return {'run':run.name, 'status':'awaiting_scope' if sid else 'awaiting_business', 'form':str(page),
             'snapshot_id':sid, 'row_count':request['row_count'], 'subject_count':len((views or {}).get('subjects', [])),
+            'call_estimate': est, 'reminder': reminder,
             **({'business_hint': hint} if hint else {}),
             **({'suggested_exclusions': suspects} if suspects else {})}
 
@@ -435,6 +471,16 @@ async def run_workflow(a, run, state):
         metadata = meta(req, base, stage='overview', live=bool(base) or a.live)
         res = await asyncio.to_thread(deliver, a, run, req, rows, base_views, metadata, {'mode': 'overview'})
         if not base and not a.live:
+            est = _preview_call_estimate(req)
+            res = {
+                **res,
+                'call_estimate': est,
+                'reminder': (
+                    f"预计调用统计：基础查证约 {est['base_calls']} 次、通用十板块全量深查约 {est['full_universal_calls']} 次"
+                    f"（含全部冷门专项约 {est['full_all_calls']} 次；仅统计提示，不做硬性限制）。"
+                    "请直接在对话中确认后加 --live 执行，无需下载确认单 JSON。"
+                ),
+            }
             suspects = detect_suspect_rows(rows)
             if suspects:
                 res = {**res, 'suggested_exclusions': suspects}

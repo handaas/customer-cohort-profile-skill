@@ -141,8 +141,6 @@ def _prepare_rows(rows: Any) -> list[dict[str, Any]]:
         raise PhaseError("invalid_rows", "名单必须是行对象数组。") from None
     if not items:
         raise PhaseError("invalid_rows", "名单不能为空。")
-    if len(items) > CHUNK_ROWS * MAX_CHUNKS:
-        raise PhaseError("invalid_rows", f"名单超过 {CHUNK_ROWS * MAX_CHUNKS} 行上限。")
     prepared: list[dict[str, Any]] = []
     seen_row_ids: set[str] = set()
     for index, raw in enumerate(items, 1):
@@ -243,8 +241,6 @@ async def _stage_impl(task: Any, rows: Any, batch_key: str | None = None) -> str
     prepared = _prepare_rows(rows)
     key = _batch_key(batch_key, prepared)
     chunks = _chunks(prepared)
-    if len(chunks) > MAX_CHUNKS:
-        raise PhaseError("invalid_rows", "名单分块数超过本地上限。")
 
     rejected_total = 0
     rejected_codes: set[str] = set()
@@ -805,8 +801,6 @@ async def _ensure_views(
                 cursor = next_cursor
                 limit = int(validated["limit"])
                 ordinal += 1
-                if ordinal > MAX_PAGES_PER_VIEW:
-                    raise PhaseError("pagination_limit", "单视图页数超过本地安全上限。")
             else:
                 complete = True
         summary[view] = {

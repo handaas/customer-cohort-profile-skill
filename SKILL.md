@@ -17,18 +17,16 @@ description: 当用户提交企业名单，要求“存量客户画像”“多�
 - 附加客户列默认忽略。仅用 `--local-column` 逐列明确授权；名单与进度留在 Skill。MCP 只收到单个数据产品本页所需的企业标识、业务键和查询条件，不提交名单文件、CRM 列、合同、客户联系人或贵公司业务原文。
 
 ```sh
-# 情况 A：用户尚未说明自家业务 → 先离线预检（查看名称线索与疑似异常行，不发查询）
+# 情况 A：用户尚未说明自家业务 → 先离线预检（返回名称线索、疑似异常行与预计调用统计，直接提醒用户，不发查询）
 python scripts/compose_report.py --input 客户.xlsx --sheet 客户 --run 客群一
-# 用户确认业务后，直接一步完成基础确权 + 通用十板块全量取数并交付完整报告
+# 用户在对话中确认业务后，直接一步完成基础确权 + 通用十板块全量取数并交付完整报告（无需下载确认单 JSON）
 python scripts/compose_report.py --run 客群一 --business '为制造企业提供视觉质检设备' --live
-# 或提交表单导出的业务确认单（同样一步输出全量分析报告）
-python scripts/compose_report.py --run 客群一 --submit 业务确认.json --live
 
-# 情况 B：用户一开始已明确名单与自家业务 → 直接一步执行全量分析
+# 情况 B：用户一开始已明确名单与自家业务 → 直接提示预计调用量，确认后一步执行全量分析
 python scripts/compose_report.py --input 客户.xlsx --sheet 客户 --run 客群一 --business '为制造企业提供视觉质检设备' --goal '识别共同应用行业与目标客群' --live
 ```
 
-不加 `--live` 是本地预检（`--dry-run`），不把示例、模拟值或未查询写成真实结果。`--max-calls` 限制基础阶段调用，`--topic-max-calls` 可选覆盖专题阶段上限（默认按主体数与产品数自动估算），都不是价格确认。
+不加 `--live` 是本地预检（`--dry-run`），不把示例、模拟值或未查询写成真实结果。`--max-calls` 与 `--topic-max-calls` 仅用于记录与提示调用参考值，不做硬性拦截；都不是价格确认。
 
 ## 2. 一步全量取数并交付完整多维分析报告
 
@@ -38,7 +36,7 @@ python scripts/compose_report.py --input 客户.xlsx --sheet 客户 --run 客群
 4. 可选降级与离线复用命令：
    - 仅当用户**明确要求只要工商基础画像、不查十板块**时，才加 `--base-only`；已有基础快照用 `--overview` 离线重领基础画像。
    - 若因网络超时或 `billing_unknown` 中断，保留整个 `.state/`，用同一 `--run` 续跑 `--live`（或 `--skip-uncertain --live` 跳过计费未知单条续跑其余主体），或用 `--publish-partial` 离线输出已封存部分快照；已完成的查询由本地账本零成本复用。
-   - 需消歧候选、补查冷门专题或在已有证据上本地建模时，打开 `forms/…/review.html` 导出 JSON 后 `--submit`；`--review-snapshot snap_…` 重开确认单，`--publish-snapshot snap_…` 离线合并同期间已确认快照交付。
+   - 需追加冷门专题时，直接在对话中提醒预计调用量并由用户确认后追加 `--include-topics risk,listed`（或 `all`）执行 `--live`；`forms/…/review.html` 仅作离线范围与调用统计查看页，无需下载确认单 JSON。`--review-snapshot snap_…` 可离线重算预览，`--publish-snapshot snap_…` 离线合并同期间已确认快照交付。
    - 已有本批 `report.json` 时，用 `python scripts/compose_report.py --from-report "output/批次/原交付/report.json" --out-dir 新版` 离线重编（不接触 MCP、不覆盖旧件）；只重渲染原结论用 `render_report.py`。
 
 ## 3. 区分事实、推断与建模
