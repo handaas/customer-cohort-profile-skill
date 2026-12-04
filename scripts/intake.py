@@ -16,6 +16,61 @@ CODES = ('统一社会信用代码', '社会信用代码', '信用代码', 'soci
 CREDIT = re.compile(r'[0-9A-HJ-NP-RT-UW-Y]{18}\Z')
 MAX_ROWS = 100_000
 
+_DELETE_MARKERS = (
+    '(删除)', '（删除）', '[删除]', '【删除】', '已删除', '待删除', '待删',
+    '作废', '(作废)', '（作废）', '(无效)', '（无效）', '(停用)', '（停用）',
+)
+_ENTITY_SUFFIXES = (
+    '公司', '厂', '中心', '集团', '医院', '银行', '学校', '大学', '学院',
+    '研究院', '研究所', '事务所', '合作社', '协会', '商会', '学会',
+    '局', '院', '所', '馆', '店', '社', '行', '部', '站', '堂', '园', '场',
+)
+_TEST_TOKEN_RE = re.compile(
+    r'(?:^|[\s_\-()（）\[\]【】0-9])(test|demo|sample|dummy|placeholder|asdf|qwer|xxxx|zhz)(?:$|[\s_\-()（）\[\]【】0-9])',
+    re.IGNORECASE,
+)
+_SHORT_ASCII_ONLY_RE = re.compile(r'^[A-Za-z0-9_\-]{1,4}$')
+
+
+def classify_suspect_name(name: str | None, *, social_credit_code: str | None = None) -> str | None:
+    """Detect likely test, deleted, or invalid short roster names without silent deletion."""
+    if not isinstance(name, str):
+        return None
+    cleaned = name.strip()
+    if not cleaned:
+        return None
+    if any(marker in cleaned for marker in _DELETE_MARKERS):
+        return '含删除/作废标记'
+    if '测试' in cleaned or _TEST_TOKEN_RE.search(cleaned):
+        return '命中测试/占位关键词'
+    has_valid_code = bool(isinstance(social_credit_code, str) and CREDIT.fullmatch(social_credit_code.strip().upper()))
+    if not has_valid_code:
+        if _SHORT_ASCII_ONLY_RE.fullmatch(cleaned):
+            return '名称过短（≤4位字母/数字且无有效信用代码）'
+        if len(cleaned) <= 4 and not any(cleaned.endswith(suf) or suf in cleaned for suf in _ENTITY_SUFFIXES):
+            return '名称过短（≤4字符且无企业实体后缀）'
+    return None
+
+
+def detect_suspect_rows(rows) -> list[dict]:
+    """Return a non-destructive suggested-exclusion list for user review before live dispatch."""
+    suspects: list[dict] = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get('input_issue'):
+            continue
+        reason = classify_suspect_name(
+            row.get('enterprise_name'),
+            social_credit_code=row.get('social_credit_code'),
+        )
+        if reason:
+            suspects.append({
+                'row_id': row.get('row_id'),
+                'source_row_number': row.get('source_row_number'),
+                'enterprise_name': row.get('enterprise_name'),
+                'reason': reason,
+            })
+    return suspects
+
 # These terms are suitable for reading a name, not for identifying operations.
 _NAME_DIRECTIONS = (
     ('塑料和高分子材料相关企业', ('塑料', '塑胶', '树脂', '橡塑', '高分子', '注塑')),
@@ -136,6 +191,11 @@ def load_roster(path, *, sheet=None, name_column=None, credit_column=None, local
     raise SkillError('仅接受 UTF-8/GB18030 CSV 或 .xlsx 名单。')
 
 
-def identity_rows(rows):
+def identity_rows(rows, *, exclude_suspects: bool = False):
     fields = ('row_id', 'source_row_number', 'enterprise_name', 'social_credit_code')
-    return [{k: r[k] for k in fields if k in r} for r in rows if not r.get('input_issue')]
+    excluded_ids = {item['row_id'] for item in detect_suspect_rows(rows)} if exclude_suspects else set()
+    return [
+        {k: r[k] for k in fields if k in r}
+        for r in rows
+        if not r.get('input_issue') and r.get('row_id') not in excluded_ids
+    ]

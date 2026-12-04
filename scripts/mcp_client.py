@@ -692,6 +692,8 @@ _QUERY_ERRORS = {
     "upstream_unavailable": "上游未接通或拒绝服务；本次未取得结果。",
     "upstream_denied": "上游拒绝访问；请检查产品订阅与权限。",
     "upstream_rejected": "上游拒绝了本次查询。",
+    "upstream_schema_error": "上游已返回响应但业务数据结构不符合契约（非计费未知）；未按空结果处理。",
+    "invalid_response": "MCP 已返回响应但格式不符合契约（非计费未知）；未按空结果处理。",
     "internal_error": "查询端发生内部错误且结果未能确认；不得自动重发。",
     "billing_unknown": "查询结果或计费状态未能确认；不得自动重发。",
 }

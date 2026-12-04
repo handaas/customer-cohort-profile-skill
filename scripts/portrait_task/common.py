@@ -17,8 +17,8 @@ RUN_ERROR_CODES = (
     'invalid_argument', 'plan_hash_mismatch', 'plan_expired', 'plan_not_executable',
     'limit_exceeded', 'out_of_scope', 'roster_incomplete', 'no_applicable_subjects',
     'snapshot_not_found', 'snapshot_expired', 'cursor_invalid', 'run_not_found',
-    'conflict', 'already_running', 'upstream_unavailable', 'partial_failure',
-    'billing_unknown', 'cancelled', 'internal_error',
+    'conflict', 'already_running', 'upstream_unavailable', 'upstream_schema_error',
+    'invalid_response', 'partial_failure', 'billing_unknown', 'cancelled', 'internal_error',
 )
 
 
@@ -27,10 +27,19 @@ class Fault(SkillError):
 
     retryable = False
 
-    def __init__(self, code: str, message: str):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        billing_confirmed: bool = False,
+        diagnostics: dict | None = None,
+    ):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.billing_confirmed = bool(billing_confirmed)
+        self.diagnostics = dict(diagnostics) if isinstance(diagnostics, dict) else None
 
 
 def pack(value) -> str:

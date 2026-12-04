@@ -17,7 +17,7 @@ from pathlib import Path
 
 from common import DISCOVERY_EDITION, OVERVIEW_EDITION, OUTPUT, ROOT, ROUTES, VIEWS, SkillError, digest, now, output_path, read_json, write_json
 from forms import default_limits, form_id, limits, question_business, render_form, text, validate_submission
-from intake import identity_rows, load_roster, roster_business_hint
+from intake import detect_suspect_rows, identity_rows, load_roster, roster_business_hint
 
 
 def parser():
@@ -40,7 +40,10 @@ def parser():
     action.add_argument('--submit', type=Path, help='提交表单导出的 JSON')
     action.add_argument('--review-snapshot', metavar='SNAPSHOT', help='用当前产品目录离线重开本批已保存快照的深查表单，不取数')
     action.add_argument('--publish-snapshot', metavar='SNAPSHOT', help='离线按已冻结的同期间范围发布完整画像，补页不缩小原客群')
+    action.add_argument('--publish-partial', action='store_true', help='离线按本批已封存的部分/中断快照交付报告（保留 uncertain 账本记录，不重发查询）')
     action.add_argument('--from-report', type=Path, help='从本批已冻结的基础或深查 report.json 离线重编，不读取账本或取数')
+    p.add_argument('--skip-uncertain', action='store_true', help='与 --live 同用：若此前阶段因单笔计费未知中断，保留该 uncertain 派发不重发并续跑其余主体')
+    p.add_argument('--exclude-suspects', action='store_true', help='显式排除预检识别的疑似无效/测试/删除标记行（默认不静默删除，先给建议清单）')
     p.add_argument('--out-dir', type=Path, help='--from-report 专用：同批次内的新目录，禁止覆盖旧件')
     p.add_argument('--output', type=Path, help='JSON 文件名或本批次内的路径')
     p.add_argument('--report-output', type=Path, help='本批次内报告路径；同一结果产出 HTML/MD/XLSX')
@@ -173,16 +176,18 @@ def _saved_scope(state, current):
 def draft(run, request, current, views=None, build=None, *, rows=()):
     sid = current.get('snapshot_id')
     hint = roster_business_hint(rows) if not sid and question_business(request['business']) else None
+    suspects = detect_suspect_rows(rows) if rows and not sid else []
     directory = run / 'forms' / form_id(request,sid)[7:27]
     if sid:
         directory = directory / ('catalog-' + short_hash(ROUTES))
     page = directory / 'review.html'
     if not page.exists():
         render_form(page, request=request, snapshot_id=sid, views=views, report=build() if build else None,
-                    business_hint=hint)
+                    business_hint=hint, suggested_exclusions=suspects)
     return {'run':run.name, 'status':'awaiting_scope' if sid else 'awaiting_business', 'form':str(page),
             'snapshot_id':sid, 'row_count':request['row_count'], 'subject_count':len((views or {}).get('subjects', [])),
-            **({'business_hint': hint} if hint else {})}
+            **({'business_hint': hint} if hint else {}),
+            **({'suggested_exclusions': suspects} if suspects else {})}
 
 
 def _outputs(a, run, folder):
@@ -416,7 +421,31 @@ async def run_workflow(a, run, state):
                 raise SkillError('当前名单的基础快照与专题确认单不一致；未交付其他名单的数据。')
             base_views, _ = load_phase(state / base['phase'])
         metadata = meta(req, base, stage='overview', live=bool(base) or a.live)
-        return await asyncio.to_thread(deliver, a, run, req, rows, base_views, metadata, {'mode': 'overview'})
+        res = await asyncio.to_thread(deliver, a, run, req, rows, base_views, metadata, {'mode': 'overview'})
+        if not base and not a.live:
+            suspects = detect_suspect_rows(rows)
+            if suspects:
+                res = {**res, 'suggested_exclusions': suspects}
+        return res
+
+    if a.publish_partial:
+        from workflow import load_partial_snapshot
+        p_views, p_meta = load_partial_snapshot(state)
+        relabel(p_views, current.get('cohort_labels', {}))
+        partial_current = {
+            'snapshot_id': p_meta['snapshot_id'],
+            'phase': p_meta.get('phase') or current.get('phase'),
+            'history': [*(current.get('history') or []), p_meta] if not any(
+                h.get('snapshot_id') == p_meta['snapshot_id'] for h in (current.get('history') or [])
+            ) else list(current.get('history') or []),
+        }
+        metadata = meta(req, partial_current, stage='overview', live=True)
+        metadata['complete'] = False
+        receipt = await asyncio.to_thread(deliver, a, run, req, rows, p_views, metadata, {'mode': 'overview', 'partial_recovery': True})
+        receipt['partial_recovery'] = True
+        receipt['uncertain_dispatches'] = int(p_meta.get('uncertain_dispatches') or 0)
+        receipt['warnings'] = list(p_meta.get('warnings') or [])
+        return receipt
 
     if a.publish_snapshot is not None:
         if not current.get('root_snapshot'):
@@ -462,13 +491,13 @@ async def run_workflow(a, run, state):
         return await overview()
     if mode in ('resolve','deep') and not a.live:
         raise SkillError('已选新的确权或深查范围；要发起数据查询请显式指定 --live。')
-    roster_rows = None if current else identity_rows(rows)
+    roster_rows = None if current else identity_rows(rows, exclude_suspects=bool(a.exclude_suspects))
     if not current and not roster_rows:
         return await overview()
     if not current or mode in ('resolve','deep'):
         from mcp_client import connect
         from portrait_task import open_task
-        from workflow import execute_stage, stage
+        from workflow import execute_stage, phase_has_failed_billing_unknown, stage
         async with connect() as client, open_task(client, state, live=a.live) as task:
             if not current:
                 roster = await stage(task, roster_rows, req['batch_key'])
@@ -483,6 +512,18 @@ async def run_workflow(a, run, state):
                 args = dict(snapshot_id=current['snapshot_id'], analysis_scope_hash=digest(scope),
                             selections=selections, period=scope['period'], limits=scope['limits'])
             phase = 'phases/' + op + '-' + short_hash(args)
+            if a.skip_uncertain and phase_has_failed_billing_unknown(state / phase):
+                # Safe continuation without deleting ledger or re-sending uncertain dispatches:
+                # create a new continuation phase on the SAME roster & ledger so all done dispatches
+                # are reused at 0 cost and locked uncertain rows are skipped without re-dispatching.
+                cont_idx = 1
+                while (state / f'phases/{op}-cont{cont_idx}-{short_hash(args)}').exists():
+                    cont_idx += 1
+                if op == 'base':
+                    args = {**args, 'business_scope_hash': digest([req['business'], req['goal'], f'skip_uncertain:{cont_idx}'])}
+                elif op == 'topics':
+                    args = {**args, 'analysis_scope_hash': digest([scope, f'skip_uncertain:{cont_idx}'])}
+                phase = f'phases/{op}-cont{cont_idx}-{short_hash(args)}'
             views, result = await execute_stage(task, op, args, state / phase)
             labels = {**current.get('cohort_labels', {}),
                       **{cohort_ref(s['cohort_key']): s['cohort_key'] for s in scope.get('selections', [])}}
@@ -523,9 +564,11 @@ def main():
         return
     if a.out_dir is not None:
         raise SkillError('--out-dir 仅与 --from-report 同用；常规批次使用 --report-output。')
-    if a.review_snapshot is not None or a.publish_snapshot is not None:
+    if a.review_snapshot is not None or a.publish_snapshot is not None or a.publish_partial:
         if not a.run or a.live or a.input or a.business or a.goal:
             raise SkillError('离线快照操作必须使用已有 --run，不接受新名单、业务或 --live。')
+    if a.skip_uncertain and not a.live:
+        raise SkillError('--skip-uncertain 须与 --live 同用以续跑其余未完成主体；离线出报告请使用 --publish-partial。')
     if a.review_snapshot is not None and (a.output or a.report_output or a.pdf or a.markdown_only):
         raise SkillError('--review-snapshot 只重开表单；发布报告请使用 --publish-snapshot。')
     directory = run_directory(a)

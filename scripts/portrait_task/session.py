@@ -9,6 +9,7 @@ import re
 import sqlite3
 import stat
 import threading
+import time
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
@@ -22,8 +23,8 @@ MARKER_NAME = 'portrait-queries.json'
 LEDGER_SCHEMA = 'portrait-query-ledger/1'
 PHASE_SCHEMA = 'customer-cohort-profile-phase/2'
 CATALOG_DIGEST = digest(ROUTES)
-# Only explicit server faults with defined dispatch semantics are definitive.
-# Timeout/cancellation, parse errors and unrecognized MCP errors are not.
+# Explicit server faults and received-but-malformed responses have known billing/delivery semantics.
+# Timeout/cancellation, transport disconnects and unrecognized MCP errors remain billing_unknown.
 _QUERY_FAULTS = {
     'invalid_argument': ('invalid_argument', '查询参数不符合该产品契约。'),
     'invalid_arguments': ('invalid_argument', '查询参数不符合该产品契约。'),
@@ -32,11 +33,31 @@ _QUERY_FAULTS = {
     'upstream_unavailable': ('upstream_unavailable', '上游暂不可用，本次未取得结果。'),
     'upstream_denied': ('upstream_denied', '上游拒绝访问，请检查产品权限。'),
     'upstream_rejected': ('upstream_rejected', '上游拒绝了本次查询。'),
+    'upstream_schema_error': ('upstream_schema_error', '上游已返回响应但业务数据结构不符合契约（非计费未知），未按空结果处理。'),
+    'invalid_response': ('invalid_response', 'MCP 已返回响应但格式不符合契约（非计费未知），未按空结果处理。'),
 }
 
 
-def _billing_unknown():
-    return Fault('billing_unknown', '查询未取得可核验结果；是否计费待核，不会自动重发。')
+def _billing_unknown(diagnostics: dict | None = None):
+    return Fault(
+        'billing_unknown',
+        '查询未取得可核验结果；是否计费待核，不会自动重发。',
+        billing_confirmed=False,
+        diagnostics=diagnostics,
+    )
+
+
+def _response_summary(value) -> tuple[str, int]:
+    """Safe structural summary of a received response: type name & approximate byte length only."""
+    rtype = type(value).__name__
+    if isinstance(value, dict):
+        keys = ','.join(sorted(str(k)[:24] for k in value.keys())[:6])
+        rtype = f'dict[{keys}]' if keys else 'dict[]'
+    try:
+        rbytes = len(json.dumps(value, ensure_ascii=False, default=str).encode('utf-8'))
+    except Exception:
+        rbytes = -1
+    return rtype[:80], rbytes
 
 
 def _private_state(state: Path, *, required: bool):
@@ -212,30 +233,90 @@ class QueryProvider:
     def fetch(self, product_id: str, params: dict) -> dict:
         tool_name = ROUTES.get(product_id, {}).get('tool_name')
         if not isinstance(tool_name, str) or not tool_name.startswith('portrait_query_'):
-            raise Fault('invalid_argument', '该产品没有对应的固定查询工具。')
+            raise Fault('invalid_argument', '该产品没有对应的固定查询工具。', billing_confirmed=True)
+        started = time.monotonic()
         with self._guard:
             if self._closed:
                 # The caller has durably marked inflight; err on the safe side.
-                raise _billing_unknown()
+                raise _billing_unknown({
+                    'error_code': 'billing_unknown',
+                    'error_type': 'ProviderClosed',
+                    'duration_ms': 0,
+                    'billing_confirmed': False,
+                })
             query = self._call(tool_name, params)
             try:
                 pending = asyncio.run_coroutine_threadsafe(query, self._loop)
             except RuntimeError:
                 query.close()
-                raise _billing_unknown() from None
+                raise _billing_unknown({
+                    'error_code': 'billing_unknown',
+                    'error_type': 'LoopClosed',
+                    'duration_ms': 0,
+                    'billing_confirmed': False,
+                }) from None
             self._pending.add(pending)
         try:
             result = pending.result(timeout=self._timeout + 1)
+            elapsed_ms = int((time.monotonic() - started) * 1000)
             if not isinstance(result, dict) or set(result) != {'data'} or not isinstance(result['data'], dict):
-                raise _billing_unknown()
-            pack(result['data'])  # Reject non-JSON values including NaN/Infinity.
+                rtype, rbytes = _response_summary(result)
+                raise Fault(
+                    'invalid_response',
+                    'MCP 已返回响应但结构不符合 {data: 对象} 契约（非计费未知），未按空结果处理。',
+                    billing_confirmed=True,
+                    diagnostics={
+                        'error_code': 'invalid_response',
+                        'error_type': 'ContractShapeError',
+                        'response_type': rtype,
+                        'response_bytes': rbytes,
+                        'duration_ms': elapsed_ms,
+                        'billing_confirmed': True,
+                    },
+                )
+            try:
+                pack(result['data'])  # Reject non-JSON values including NaN/Infinity.
+            except (TypeError, ValueError) as pack_exc:
+                rtype, rbytes = _response_summary(result['data'])
+                raise Fault(
+                    'invalid_response',
+                    'MCP 已返回响应但包含非 JSON 数值（如 NaN/Infinity，非计费未知），未按空结果处理。',
+                    billing_confirmed=True,
+                    diagnostics={
+                        'error_code': 'invalid_response',
+                        'error_type': type(pack_exc).__name__,
+                        'response_type': rtype,
+                        'response_bytes': rbytes,
+                        'duration_ms': elapsed_ms,
+                        'billing_confirmed': True,
+                    },
+                ) from None
             return result['data']
+        except Fault:
+            raise
         except Exception as exc:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
             code = getattr(exc, 'code', None)
             if isinstance(code, str) and code in _QUERY_FAULTS:
-                raise Fault(*_QUERY_FAULTS[code]) from None
+                mapped_code, mapped_msg = _QUERY_FAULTS[code]
+                raise Fault(
+                    mapped_code,
+                    mapped_msg,
+                    billing_confirmed=True,
+                    diagnostics={
+                        'error_code': mapped_code,
+                        'error_type': type(exc).__name__,
+                        'duration_ms': elapsed_ms,
+                        'billing_confirmed': True,
+                    },
+                ) from None
             pending.cancel()
-            raise _billing_unknown() from None
+            raise _billing_unknown({
+                'error_code': 'billing_unknown',
+                'error_type': type(exc).__name__,
+                'duration_ms': elapsed_ms,
+                'billing_confirmed': False,
+            }) from None
         finally:
             with self._guard:
                 self._pending.discard(pending)

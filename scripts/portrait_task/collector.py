@@ -492,8 +492,10 @@ class _Collector:
             result = self.fetch(product_id, dict(params))
         except Fault as exc:
             code = getattr(exc, "code", None) or "upstream_unavailable"
-            if code in ("billing_unknown", "cancelled", "configuration_error"):
+            if code in ("cancelled", "configuration_error"):
                 raise
+            # Isolate per-call billing_unknown / schema / upstream failures instead of aborting the batch.
+            # The uncertain dispatch stays durably locked in SQLite and is never re-sent.
             self.last_reason = str(code)
             self.failures.append(str(code))
             self.partial = True
@@ -1513,6 +1515,7 @@ class _Collector:
         canonical: Optional[Dict[str, Any]] = None
         face: Optional[Tuple[Dict[str, Any], str, Dict[str, Any]]] = None
 
+        face_uncertain = False
         if code and FACE_PID:
             lookup = self._face_lookup(
                 {"matchKeyword": code, "keywordType": "socialCreditCode"},
@@ -1520,8 +1523,10 @@ class _Collector:
             )
             if lookup is not None and lookup[2].get("code") == code:
                 canonical, face = lookup[2], lookup
+            elif lookup is None and self.last_reason in ("billing_unknown", "invalid_response", "upstream_schema_error"):
+                face_uncertain = True
 
-        if canonical is None and name and FACE_PID:
+        if canonical is None and not face_uncertain and name and FACE_PID:
             lookup = self._face_lookup(
                 {"matchKeyword": name, "keywordType": "name"},
                 f"{row_id}:face:name",
@@ -1537,9 +1542,11 @@ class _Collector:
                     )
                     if seed is not None:
                         seeds.append(seed)
+            elif self.last_reason in ("billing_unknown", "invalid_response", "upstream_schema_error"):
+                face_uncertain = True
 
         candidates: List[Dict[str, Any]] = []
-        if canonical is None and name:
+        if canonical is None and not face_uncertain and name:
             candidates, keyword_reason = self._collect_keyword_candidates(
                 row, name, code, seeds
             )

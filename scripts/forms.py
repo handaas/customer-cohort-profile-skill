@@ -53,7 +53,7 @@ def form_id(request, snapshot_id):
     return digest([DISCOVERY_EDITION, OVERVIEW_EDITION, request['run_key'], request['input_digest'], request['business'], request['goal'], snapshot_id])
 
 
-def render_form(path, *, request, snapshot_id=None, views=None, report=None, business_hint=None):
+def render_form(path, *, request, snapshot_id=None, views=None, report=None, business_hint=None, suggested_exclusions=None):
     core = (report or {}).get('core_analysis', {})
     views = views or {}
     topics = {key: {'label': label, 'products': {p: r['name'] for p, r in ROUTES.items() if r['topic'] == key}}
@@ -72,6 +72,7 @@ def render_form(path, *, request, snapshot_id=None, views=None, report=None, bus
     payload['business_placeholders'] = BUSINESS_PLACEHOLDERS
     payload['business_error'] = BUSINESS_ERROR
     payload['business_hint'] = (business_hint or {}).get('observation', '')
+    payload['suggested_exclusions'] = list(suggested_exclusions or [])
     payload['confirmed_rows'] = {
         r['row_id']: r.get('enterprise_name') or r.get('social_credit_code') or r['row_id']
         for r in views.get('identities', []) if r.get('subject_id') and r['row_id'] not in pending

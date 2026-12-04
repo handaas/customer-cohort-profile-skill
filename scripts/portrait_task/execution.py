@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS execution_dispatches(
  expires_at TEXT,
  error_code TEXT,
  error_message TEXT,
+ diagnostic_json TEXT,
  created_at TEXT NOT NULL,
  updated_at TEXT NOT NULL,
  UNIQUE(run_id, product_id, params_key)
@@ -168,6 +169,43 @@ def _clean_message(message: Any, fallback: str = '运行未能完成。') -> str
     text = message if isinstance(message, str) else ''
     text = ' '.join(text.replace('\x00', ' ').split())
     return (text or fallback)[:500]
+
+
+_DIAG_ALLOWED_KEYS = frozenset({
+    'error_code', 'error_type', 'response_type', 'response_bytes',
+    'duration_ms', 'trace_id', 'billing_confirmed',
+})
+
+
+def _sanitize_diagnostic(diag: Any, *, fallback_code: str, trace_id: str | None = None) -> str:
+    """Bounded, single-line, credential-free diagnostic metadata (<= 450 chars)."""
+    clean: dict[str, Any] = {}
+    if isinstance(diag, Mapping):
+        for key in _DIAG_ALLOWED_KEYS:
+            if key not in diag:
+                continue
+            val = diag[key]
+            if isinstance(val, bool) or isinstance(val, int):
+                clean[key] = val
+            elif isinstance(val, str):
+                clean[key] = ' '.join(val.replace('\x00', ' ').split())[:100]
+    clean.setdefault('error_code', fallback_code[:64])
+    if trace_id:
+        clean['trace_id'] = str(trace_id)[:64]
+    encoded = pack(clean)
+    return encoded[:450]
+
+
+def _ensure_diagnostic_column(db) -> bool:
+    """Idempotently add diagnostic_json on older SQLite ledgers when writing."""
+    cols = {row[1] for row in db.execute('PRAGMA table_info(execution_dispatches)')}
+    if 'diagnostic_json' in cols:
+        return True
+    try:
+        db.execute('ALTER TABLE execution_dispatches ADD COLUMN diagnostic_json TEXT')
+        return True
+    except Exception:
+        return False
 
 
 def _map_error(code: Any, message: Any) -> tuple[str, str]:
@@ -530,14 +568,41 @@ class Engine:
         if row is None:
             return
         snapshot_id = row['snapshot_id']
+        fetch_stats: dict[str, Any] = {'billing_unknown': 0, 'last_code': None, 'last_message': None}
+
+        def _tracked_fetch(product_id: str, params: Any) -> tuple[dict, str]:
+            try:
+                return self._fetch(run_id, token, stop, plan, product_id, params)
+            except Fault as exc:
+                if exc.code == 'billing_unknown':
+                    fetch_stats['billing_unknown'] += 1
+                    fetch_stats['last_code'] = 'billing_unknown'
+                    fetch_stats['last_message'] = exc.message
+                elif fetch_stats['last_code'] is None:
+                    fetch_stats['last_code'] = exc.code
+                    fetch_stats['last_message'] = exc.message
+                raise
+
         complete = collect(
             self.store,
             plan['tenant'],
             plan,
             snapshot_id,
-            lambda product_id, params: self._fetch(run_id, token, stop, plan, product_id, params),
+            _tracked_fetch,
         )
-        self._finish(run_id, token, 'succeeded' if complete else 'partial', bool(complete))
+        uncertain_hits = int(fetch_stats['billing_unknown'])
+        if complete and uncertain_hits == 0:
+            self._finish(run_id, token, 'succeeded', True)
+        else:
+            self._finish(
+                run_id,
+                token,
+                'partial',
+                False,
+                code=fetch_stats['last_code'],
+                message=fetch_stats['last_message'],
+                uncertain_hits=uncertain_hits,
+            )
 
     # -- the only paid dispatch path ---------------------------------------
 
@@ -681,21 +746,27 @@ class Engine:
         try:
             data = self.provider.fetch(product_id, clean)
         except Fault as exc:
-            if exc.code == 'billing_unknown':
-                self._settle_uncertain(reservation, exc.message)
+            diag = getattr(exc, 'diagnostics', None)
+            if exc.code == 'billing_unknown' or not getattr(exc, 'billing_confirmed', True) and exc.code == 'billing_unknown':
+                self._settle_uncertain(reservation, exc.message, diagnostic=diag)
                 raise Fault(
                     'billing_unknown',
                     '上游请求是否计费未知；已保留派发记录，不会自动重发。',
+                    billing_confirmed=False,
+                    diagnostics=diag,
                 ) from None
             code, message = _map_error(exc.code, exc.message)
-            self._settle_failed(reservation, code, message)
-            raise Fault(code, message) from None
-        except Exception:
+            self._settle_failed(reservation, code, message, diagnostic=diag)
+            raise Fault(code, message, billing_confirmed=True, diagnostics=diag) from None
+        except Exception as exc:
             # 非 Fault 异常同样无法证明未计费，按未知处理并保留派发记录。
-            self._settle_uncertain(reservation, '上游调用异常。')
+            diag = {'error_code': 'billing_unknown', 'error_type': type(exc).__name__, 'billing_confirmed': False}
+            self._settle_uncertain(reservation, '上游调用异常。', diagnostic=diag)
             raise Fault(
                 'billing_unknown',
                 '上游请求是否计费未知；已保留派发记录，不会自动重发。',
+                billing_confirmed=False,
+                diagnostics=diag,
             ) from None
 
         acquired_at = now()
@@ -703,11 +774,12 @@ class Engine:
             if not isinstance(data, dict):
                 raise ValueError
             self._settle_done(run_id, token, reservation, pack(data), acquired_at)
-        except Exception:
+        except Exception as exc:
             # Never treat a paid response that cannot be persisted as safe to
             # reissue. If storage is failing, inflight remains the safe record.
-            self._settle_uncertain(reservation, '查询结果无法保存。')
-            raise Fault('billing_unknown', '查询结果无法保存；是否计费待核，不会自动重发。') from None
+            diag = {'error_code': 'billing_unknown', 'error_type': type(exc).__name__, 'billing_confirmed': False}
+            self._settle_uncertain(reservation, '查询结果无法保存。', diagnostic=diag)
+            raise Fault('billing_unknown', '查询结果无法保存；是否计费待核，不会自动重发。', billing_confirmed=False, diagnostics=diag) from None
         return data, acquired_at
 
     # -- dispatch settlement ------------------------------------------------
@@ -734,21 +806,40 @@ class Engine:
                 (now(), dispatch_id),
             )
 
-    def _settle_uncertain(self, dispatch_id: str, message: str) -> None:
+    def _settle_uncertain(self, dispatch_id: str, message: str, *, diagnostic: Any = None) -> None:
+        trace = uid('trace')
+        diag_text = _sanitize_diagnostic(diagnostic, fallback_code='billing_unknown', trace_id=trace)
         with self.store.tx(write=True) as db:
-            db.execute(
-                "UPDATE execution_dispatches SET state='uncertain', error_code='billing_unknown', "
-                'error_message=?, updated_at=? WHERE id=? AND state IN (\'inflight\',\'reserved\')',
-                (_clean_message(message), now(), dispatch_id),
-            )
+            if _ensure_diagnostic_column(db):
+                db.execute(
+                    "UPDATE execution_dispatches SET state='uncertain', error_code='billing_unknown', "
+                    "error_message=?, diagnostic_json=?, updated_at=? "
+                    "WHERE id=? AND state IN ('inflight','reserved')",
+                    (_clean_message(message), diag_text, now(), dispatch_id),
+                )
+            else:
+                db.execute(
+                    "UPDATE execution_dispatches SET state='uncertain', error_code='billing_unknown', "
+                    "error_message=?, updated_at=? WHERE id=? AND state IN ('inflight','reserved')",
+                    (_clean_message(message), now(), dispatch_id),
+                )
 
-    def _settle_failed(self, dispatch_id: str, code: str, message: str) -> None:
+    def _settle_failed(self, dispatch_id: str, code: str, message: str, *, diagnostic: Any = None) -> None:
+        trace = uid('trace')
+        diag_text = _sanitize_diagnostic(diagnostic, fallback_code=str(code or 'failed'), trace_id=trace)
         with self.store.tx(write=True) as db:
-            db.execute(
-                "UPDATE execution_dispatches SET state='failed', error_code=?, "
-                'error_message=?, updated_at=? WHERE id=?',
-                (code, _clean_message(message), now(), dispatch_id),
-            )
+            if _ensure_diagnostic_column(db):
+                db.execute(
+                    "UPDATE execution_dispatches SET state='failed', error_code=?, "
+                    'error_message=?, diagnostic_json=?, updated_at=? WHERE id=?',
+                    (code, _clean_message(message), diag_text, now(), dispatch_id),
+                )
+            else:
+                db.execute(
+                    "UPDATE execution_dispatches SET state='failed', error_code=?, "
+                    'error_message=?, updated_at=? WHERE id=?',
+                    (code, _clean_message(message), now(), dispatch_id),
+                )
 
     def _settle_done(self, run_id: str, token: str, dispatch_id: str,
                      encoded: str, acquired_at: str) -> None:
@@ -808,7 +899,7 @@ class Engine:
 
     def _finish(self, run_id: str, token: str, state: str, complete: bool,
                 code: str | None = None, message: str | None = None,
-                trace: str | None = None) -> None:
+                trace: str | None = None, *, uncertain_hits: int = 0) -> None:
         with self.store.tx(write=True) as db:
             row = db.execute('SELECT * FROM execution_runs WHERE id=?', (run_id,)).fetchone()
             if row is None or row['worker_owner'] != token or row['state'] not in NONTERMINAL_STATES:
@@ -818,23 +909,42 @@ class Engine:
                 "WHERE run_id=? AND state='reserved'",
                 (now(), run_id),
             )
-            self._finish_tx(db, row, state, complete, code, message, trace)
+            self._finish_tx(
+                db, row, state, complete, code, message, trace, uncertain_hits=uncertain_hits
+            )
 
     def _finish_tx(self, db, row, state: str, complete: bool,
                    code: str | None = None, message: str | None = None,
-                   trace: str | None = None) -> None:
+                   trace: str | None = None, *, uncertain_hits: int = 0) -> None:
         requested = state if state in RUN_STATES else 'failed'
         state = requested
+        done = db.execute(
+            "SELECT COUNT(*) AS pages, COUNT(DISTINCT product_id) AS products "
+            "FROM execution_dispatches WHERE run_id=? AND state IN ('done','reused')",
+            (row['id'],),
+        ).fetchone()
+        db_uncertain = db.execute(
+            "SELECT COUNT(*) FROM execution_dispatches WHERE run_id=? "
+            "AND (state IN ('inflight','uncertain') OR error_code='billing_unknown')",
+            (row['id'],),
+        ).fetchone()[0]
+        total_uncertain = max(int(db_uncertain or 0), int(uncertain_hits or 0))
+        has_completed_work = int(done['pages'] or 0) > 0
+
         if state in ('succeeded', 'partial'):
-            unknown = db.execute(
-                "SELECT 1 FROM execution_dispatches WHERE run_id=? "
-                "AND (state IN ('inflight','uncertain') OR error_code='billing_unknown') LIMIT 1",
-                (row['id'],),
-            ).fetchone()
-            if unknown is not None:
-                state, complete = 'failed', False
+            if total_uncertain > 0:
+                complete = False
                 code = 'billing_unknown'
-                message = '存在计费状态未知的上游请求；已保留派发记录，不会自动重发。'
+                if has_completed_work:
+                    # Isolate uncertain dispatches: keep the batch deliverable as partial!
+                    state = 'partial'
+                    message = (
+                        f'存在 {total_uncertain} 笔计费状态未知的上游请求（已隔离保留，不会自动重发）；'
+                        '其余已完成证据已封存并可交付。'
+                    )
+                else:
+                    state = 'failed'
+                    message = '存在计费状态未知的上游请求；已保留派发记录，不会自动重发。'
             elif state == 'succeeded':
                 gap = db.execute(
                     "SELECT 1 FROM execution_dispatches WHERE run_id=? "
@@ -844,6 +954,10 @@ class Engine:
                 if gap is not None:
                     # 有未成功取得的派发键，不能声称完整覆盖。
                     state, complete, requested = 'partial', False, 'partial'
+            elif state == 'partial' and not has_completed_work and code:
+                # Zero successful dispatches and an explicit failure code (e.g. invalid_response / upstream_schema_error).
+                state, complete = 'failed', False
+
         if state == 'succeeded' and not complete:
             state, code, message = 'failed', 'internal_error', '运行结果不完整。'
         snapshot = db.execute(
@@ -871,6 +985,10 @@ class Engine:
                     'coverage_count': _clamp(coverage_count, 0, 10_000_000),
                     'complete': bool(complete and state == 'succeeded'),
                 }
+                if total_uncertain > 0:
+                    result['uncertain_dispatches'] = int(total_uncertain)
+                if state == 'failed' and total_uncertain > 0 and has_completed_work:
+                    state = 'partial'
             elif requested in ('succeeded', 'partial'):
                 state = 'failed'
                 code = code or ('internal_error' if requested == 'succeeded' else 'partial_failure')
@@ -878,14 +996,15 @@ class Engine:
         if state == 'failed':
             code, message = _map_error(code, message)
             trace = trace or uid('trace')
+        elif state == 'partial' and total_uncertain > 0:
+            code = 'billing_unknown'
+            message = _clean_message(
+                message or f'存在 {total_uncertain} 笔计费状态未知的上游请求（已隔离保留，不会自动重发）；其余已完成证据已封存并可交付。'
+            )
+            trace = trace or uid('trace')
         else:
             code = message = None
             trace = None
-        done = db.execute(
-            "SELECT COUNT(*) AS pages, COUNT(DISTINCT product_id) AS products "
-            "FROM execution_dispatches WHERE run_id=? AND state IN ('done','reused')",
-            (row['id'],),
-        ).fetchone()
         records = db.execute(
             'SELECT COUNT(*) FROM records WHERE snapshot_id=? AND body IS NOT NULL',
             (row['snapshot_id'],),

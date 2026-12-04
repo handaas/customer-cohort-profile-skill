@@ -910,6 +910,12 @@ def _build_result_meta(
         warnings.append("五视图分页尚未全部归档完成；不得当作完整结果。")
     if state == "partial":
         warnings.append("运行仅取得部分覆盖；缺口以 coverage 状态为准，不得当作零。")
+    run_err = (run or {}).get("error") if isinstance(run, Mapping) else None
+    if isinstance(run_err, Mapping) and run_err.get("code") == "billing_unknown":
+        unc_n = int(run_result.get("uncertain_dispatches") or 1)
+        warnings.append(
+            f"存在 {unc_n} 笔计费状态未知的上游派发已隔离保留（未重发）；本次交付严格基于已完成证据。"
+        )
     if analysis["coverage_states"].get("error", 0):
         warnings.append("存在 error 覆盖记录；失败项未按空值处理。")
     if context.get("exclude_only") or context.get("no_upstream_needed"):
@@ -1507,6 +1513,161 @@ async def _execute_stage_impl(
         run = await _execute_or_resume(task, phase, plan, manifest)
         run = await _poll_until_terminal(task, phase, plan, manifest, run)
         return await _finish_run(task, phase, plan, manifest, run)
+
+
+def load_partial_snapshot(
+    state_dir: Any,
+    *,
+    snapshot_id: str | None = None,
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
+    """Offline read-only extraction of a sealed partial/failed snapshot without modifying the ledger."""
+    import sqlite3
+    from portrait_task.store import Store
+
+    state = Path(state_dir)
+    db_path = state / "portrait-queries.sqlite3"
+    if not db_path.is_file():
+        raise PhaseError("snapshot_not_found", "本地批次账本不存在；无法离线提取部分快照。")
+
+    # Locate candidate run.json / phase.json metadata for the target or latest sealed snapshot.
+    phases_root = state / "phases"
+    chosen_run: dict[str, Any] | None = None
+    chosen_plan: dict[str, Any] | None = None
+    chosen_phase: Path | None = None
+    if phases_root.is_dir():
+        candidates: list[tuple[str, Path, dict[str, Any], dict[str, Any] | None]] = []
+        for pdir in phases_root.iterdir():
+            if not pdir.is_dir():
+                continue
+            rfile = pdir / "run.json"
+            if not rfile.is_file():
+                continue
+            try:
+                rdoc = read_json(rfile)
+            except SkillError:
+                continue
+            if not isinstance(rdoc, dict):
+                continue
+            rres = rdoc.get("result")
+            if not isinstance(rres, dict) or not isinstance(rres.get("snapshot_id"), str):
+                continue
+            if snapshot_id is not None and rres["snapshot_id"] != snapshot_id:
+                continue
+            pdoc = _read_optional_json(pdir / "plan.json")
+            candidates.append((str(rdoc.get("updated_at") or ""), pdir, rdoc, pdoc))
+        if candidates:
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            _, chosen_phase, chosen_run, chosen_plan = candidates[0]
+
+    target_sid = snapshot_id or (
+        chosen_run["result"]["snapshot_id"]
+        if isinstance(chosen_run, dict) and isinstance(chosen_run.get("result"), dict)
+        else None
+    )
+
+    try:
+        conn = sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("SELECT 1 FROM snapshots LIMIT 1").fetchone()
+    except sqlite3.OperationalError:
+        conn = sqlite3.connect(db_path.as_uri() + "?mode=ro&immutable=1", uri=True)
+        conn.row_factory = sqlite3.Row
+
+    try:
+        if target_sid is None:
+            row = conn.execute(
+                "SELECT id FROM snapshots WHERE sealed=1 ORDER BY created_at DESC LIMIT 1"
+            ).fetchone()
+            if row is None:
+                raise PhaseError("snapshot_not_found", "本地账本中没有已封存的可交付快照。")
+            target_sid = str(row["id"])
+        snap = conn.execute(
+            "SELECT * FROM snapshots WHERE id=? AND sealed=1", (target_sid,)
+        ).fetchone()
+        if snap is None:
+            raise PhaseError("snapshot_not_found", "指定快照不存在或尚未封存，不能离线交付。")
+
+        views: dict[str, list[dict[str, Any]]] = {
+            view: [record for _, record in Store.records(conn, target_sid, view)]
+            for view in VIEW_ORDER
+        }
+        run_row = conn.execute(
+            "SELECT * FROM execution_runs WHERE snapshot_id=? ORDER BY updated_at DESC LIMIT 1",
+            (target_sid,),
+        ).fetchone()
+        uncertain_cnt = 0
+        done_pages = 0
+        if run_row is not None:
+            uncertain_cnt = int(conn.execute(
+                "SELECT COUNT(*) FROM execution_dispatches WHERE run_id=? "
+                "AND (state IN ('inflight','uncertain') OR error_code='billing_unknown')",
+                (run_row["id"],),
+            ).fetchone()[0] or 0)
+            done_pages = int(conn.execute(
+                "SELECT COUNT(*) FROM execution_dispatches WHERE run_id=? "
+                "AND state IN ('done','reused')",
+                (run_row["id"],),
+            ).fetchone()[0] or 0)
+    finally:
+        conn.close()
+
+    if not any(views.values()):
+        raise PhaseError("snapshot_not_found", "已封存快照中没有可交付的证据视图。")
+
+    analysis = _analyze_views(views)
+    stage_name = (
+        (chosen_plan or {}).get("stage")
+        or (run_row["stage"] if run_row is not None else None)
+        or "base"
+    )
+    warnings = [
+        "离线部分快照交付：本次严格基于账本中已封存完成的证据出报告，未修改账本且未重发任何查询。"
+    ]
+    if uncertain_cnt > 0:
+        warnings.append(
+            f"原运行存在 {uncertain_cnt} 笔计费状态未知派发（已保留锁定，未重发）；请以本次已确权企业数作为分母，勿外推全名单。"
+        )
+    if analysis["coverage_states"].get("error", 0):
+        warnings.append("存在 error 覆盖记录；失败项未按空值处理。")
+
+    result_meta: dict[str, Any] = {
+        "stage": stage_name,
+        "state": "partial",
+        "complete": False,
+        "partial": True,
+        "snapshot_id": target_sid,
+        "run_id": (chosen_run or {}).get("run_id") or (run_row["id"] if run_row is not None else None),
+        "plan_id": (chosen_run or {}).get("plan_id") or (run_row["plan_id"] if run_row is not None else None),
+        "plan_hash": (chosen_run or {}).get("plan_hash") or (run_row["plan_hash"] if run_row is not None else None),
+        "calls_used": _run_calls_used(chosen_run) if chosen_run else done_pages,
+        "max_calls": _run_max_calls(chosen_run, chosen_plan or {}) if chosen_run else max(done_pages, 1),
+        "products": analysis["products"],
+        "products_queried": analysis["products_queried"],
+        "query_tools": _query_tools(analysis["products_queried"]),
+        "observed_products": analysis["products"],
+        "planned_products": _plan_products(chosen_plan or {}),
+        "products_with_estimate": _estimated_products(chosen_plan or {}),
+        "counts": analysis["counts"],
+        "page_counts": {view: (1 if views[view] else 0) for view in VIEW_ORDER},
+        "views_complete": {view: True for view in VIEW_ORDER},
+        "coverage_states": analysis["coverage_states"],
+        "evidence_statuses": analysis["evidence_statuses"],
+        "product_evidence_counts": dict(sorted(analysis["evidence_by_product"].items())),
+        "uncertain_dispatches": uncertain_cnt,
+        "phase": f"phases/{chosen_phase.name}" if chosen_phase is not None else None,
+        "warnings": warnings,
+    }
+    return views, result_meta
+
+
+def phase_has_failed_billing_unknown(phase_dir: Any) -> bool:
+    """Return True if an existing phase ended failed due to billing_unknown (eligible for --skip-uncertain continuation)."""
+    phase = Path(phase_dir)
+    manifest = _load_manifest(phase)
+    if not isinstance(manifest, dict) or manifest.get("status") != "failed":
+        return False
+    err = manifest.get("error")
+    return isinstance(err, dict) and err.get("code") == "billing_unknown"
 
 
 async def execute_stage(
