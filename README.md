@@ -90,7 +90,7 @@ python scripts/compose_report.py --from-report "output/客户结构/deliveries/<
 
 - `output/<批次>/forms/<版本>/review.html`：离线交互表单，下载 JSON 后提交；不能给另一个批次使用。
 - `output/<批次>/deliveries/<版本>/report.html`：可交互报告，关闭 JavaScript 仍有静态图；`report.xlsx` 支持筛选、按主体和证据号复核；`report.md`、`report.json` 便于归档和系统复用。可另加 `--pdf`。
-- **新批次**：保留 `output/<批次>/.state/` 整目录，其中有名单、冻结计划、进度、结果及 Skill 私有查询账本 `portrait-queries.sqlite3`。账本和连接配置及产品目录绑定；不匹配时禁止续查，之前的归档仍可离线使用。同一提交已交付时直接读原交付；派发后未能确认结果的查询标记为 `billing_unknown`，同一账本范围内不重发。不要换批次、换连接或删账本来绕过未知计费。
+- **新批次**：保留 `output/<批次>/.state/` 整目录，其中有名单、冻结计划、进度、结果及 Skill 私有查询账本 `portrait-queries.sqlite3`。账本和连接配置及产品目录绑定；不匹配时禁止续查，之前的归档仍可离线使用。同一提交已交付时直接读原交付；单条查询若因超时或断连无法确认计费状态，会标记为 `billing_unknown` 并隔离保留，不阻断同批其余企业查询，且同一账本范围内不重发该条派单。可使用 `--publish-partial` 离线导出已确认结果，或使用 `--skip-uncertain --live` 跳过未知状态派单继续完成其余查询；不要换批次、换连接或删账本来绕过未知计费。
 - **旧批次**：原报表可打开、离线查看或从 `report.json` 重编；旧任务、快照与服务端账本不迁移，不继续补查。升级后用新批次开始新任务。文件损坏时可从已归档 JSON 用 `python scripts/render_report.py --help` 所示独立命令重渲染，不要重新取数恢复页面。
 - `--output`、`--report-output` 可指定本批次内的自定义路径，不覆盖已有其他交付。默认明确按版本归档，不能将报告写到 `/tmp`。
 - `seed_operating_brief.py` 仅用于离线复算 **2024-01 至 2025-12 的对公存款全正样本固定对照**：`python scripts/seed_operating_brief.py --input output/<批次>/deliveries/<版本>/report.json --output-dir output/<批次>/经营简报-v1 --positive-seeds`。需用户确认，且三条旧规则都满足拆分复核门槛才会导出。正常的新名单分析**不调用**该脚本，不继承其规则、行业或年份。
