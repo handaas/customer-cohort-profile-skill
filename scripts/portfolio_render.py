@@ -43,6 +43,7 @@ from report_model import (
     mode_label,
     plain_text,
     product_name,
+    scrub_public_copy,
     value_text,
 )
 
@@ -70,7 +71,7 @@ _WORKBOOK_LABEL = "客户画像明细与分群依据"
 
 
 def _e(value: Any) -> str:
-    return html.escape(plain_text(value), quote=True)
+    return html.escape(scrub_public_copy(plain_text(value)), quote=True)
 
 
 def _text(value: Any, default: str = "") -> str:
@@ -2634,7 +2635,7 @@ def _article_markdown(ctx: Mapping[str, Any], story: Mapping[str, Any], workbook
             lines.extend([f"资料期：{panel['period']}", ""])
     if ctx["view"].snapshot_id:
         lines.extend([f"资料快照：`{ctx['view'].snapshot_id}`", ""])
-    return "\n".join(lines).rstrip() + "\n"
+    return scrub_public_copy("\n".join(lines).rstrip() + "\n")
 
 
 def render_portfolio_markdown(
@@ -2646,7 +2647,7 @@ def render_portfolio_markdown(
     """Readable brief plus appendix data; no raw report dump."""
     ctx = _prepare(view)
     if story := view.core.get("portfolio_article"):
-        return _article_markdown(ctx, story, workbook_href if with_workbook else None)
+        return scrub_public_copy(_article_markdown(ctx, story, workbook_href if with_workbook else None))
     lines: list[str] = [f"# {PORTFOLIO_TITLE}", ""]
     abstract = _cover_abstract(view)
     if abstract:
@@ -2775,4 +2776,4 @@ def render_portfolio_markdown(
             f"本简报保留 {len(ctx['subject_order'])} 家企业的索引与面板逐行数据。"
         )
         lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
+    return scrub_public_copy("\n".join(lines).rstrip() + "\n")

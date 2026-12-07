@@ -53,6 +53,7 @@ from report_model import (
     plain_text,
     private_key,
     ratio_number,
+    scrub_public_copy,
     topic_label,
     unique_texts,
     value_text,
@@ -94,7 +95,7 @@ OVERVIEW_FOOTER = "客户画像明细与来源"
 
 def _clean(value: Any) -> str:
     text = value_text(value, unknown="") if not isinstance(value, str) else value.strip()
-    text = ILLEGAL_XML.sub("", text)
+    text = scrub_public_copy(ILLEGAL_XML.sub("", text))
     if len(text) > MAX_CELL:
         text = text[: MAX_CELL - 20] + " …（长文本已截断）"
     return text
@@ -1871,7 +1872,7 @@ def write_workbook(view: ReportView, path: Path) -> None:
                 workbook,
                 SHEET_MAPPING,
                 "原名单映射 · 每行名单只有一个去向",
-                "来源：本地名单 + MCP 身份/候选快照。企业名与信用代码保留名单原文；N 只按独立主体计，重复行不重复计数。",
+                "来源：本地名单 + 公开主体身份/候选快照。企业名与信用代码保留名单原文；N 只按独立主体计，重复行不重复计数。",
                 MAPPING_COLUMNS,
                 view.mappings,
                 formats,
@@ -1988,7 +1989,7 @@ def write_workbook(view: ReportView, path: Path) -> None:
                 workbook,
                 SHEET_TOPICS,
                 "专题发现 · 汇总行与企业明细行",
-                "来源：专题方案与 MCP 证据。汇总行的 N/A/K/H 是覆盖计数；企业明细只描述已取得快照，不写实时意向。",
+                "来源：专题方案与公开专题证据。汇总行的 N/A/K/H 是覆盖计数；企业明细只描述已取得快照，不写实时意向。",
                 TOPIC_COLUMNS,
                 view.topics,
                 formats,

@@ -4725,7 +4725,7 @@ def _build_insights(ctx: _Context) -> None:
     # 6) Explicit gaps and limits.
     gaps: list[str] = []
     if ctx.mode == "dry-run":
-        gaps.append("本次为试运行（dry-run），未向 MCP 提交名单或专题查询")
+        gaps.append("本次为试运行（dry-run），未向数据源提交名单或专题查询")
     unresolved = outcomes.get("ambiguous", 0) + outcomes.get("unmatched", 0) + outcomes.get("not_queried", 0)
     if unresolved:
         gaps.append(f"{unresolved} 行未解决/未查询，未进入客群与专题分母")
@@ -4772,7 +4772,7 @@ def _executive_summary(ctx: _Context) -> list[str]:
     lines: list[str] = []
     outcomes = Counter(mapping.get("outcome") for mapping in ctx.mappings)
     if ctx.mode == "dry-run":
-        lines.append("本次为试运行：只保存名单、业务范围和口径，未向 MCP 发起主体或专题查询。")
+        lines.append("本次为试运行：只保存名单、业务范围和口径，未向数据源发起主体或专题查询。")
     lines.append(
         f"原名单 {len(ctx.rows)} 行，去重后 {N} 家已确认主体；重复映射 "
         f"{outcomes.get('duplicate_row', 0)} 行，未解决/未查 "
@@ -4827,7 +4827,7 @@ def _abstract(ctx: _Context) -> str:
     if ctx.mode == "dry-run":
         return (
             f"本次以“{business}”为分析业务，对{list_label}做试运行：只保存名单与口径，"
-            "未向 MCP 查询主体或专题，因此不生成企业画像、客群和推荐。"
+            "未向数据源查询主体或专题，因此不生成企业画像、客群和推荐。"
             "后续需确认业务范围并显式执行。"
         )
     if not N:
@@ -5244,9 +5244,9 @@ def _quality_report(ctx: _Context) -> dict[str, Any]:
     gaps: list[str] = []
     if ctx.mode == "dry-run":
         gaps.append(
-            "dry-run：未向 MCP 发起主体或基础资料查询"
+            "dry-run：未向数据源发起主体或基础资料查询"
             if overview
-            else "dry-run：未向 MCP 发起主体或专题查询"
+            else "dry-run：未向数据源发起主体或专题查询"
         )
     if outcomes.get("ambiguous", 0):
         gaps.append(f"待确权行 {outcomes.get('ambiguous', 0)}")
@@ -5500,7 +5500,7 @@ def _assemble_report(ctx: _Context) -> dict[str, Any]:
         ),
         "statistical_unit": "已确认独立主体（subject_id）；N 按主体去重，不按名单行计。",
         "data_scope": (
-            f"读取本地名单与已下载的 MCP read_page 快照；实际使用 {len(products_used)} 个产品、"
+            f"读取本地名单与已下载的数据快照；实际使用 {len(products_used)} 个产品、"
             f"{len(ctx.evidence)} 条证据、{len(ctx.coverage)} 条覆盖记录。"
         ),
         "products": [

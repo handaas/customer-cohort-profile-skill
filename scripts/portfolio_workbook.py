@@ -2232,7 +2232,7 @@ def write_portfolio_workbook(view: Any, path: Path) -> None:
                 workbook,
                 SHEET_MAPPING,
                 "原名单映射 · 每行名单只有一个去向",
-                "来源：本地名单 + MCP 身份/候选快照。企业名与信用代码保留名单原文；N 只按独立主体计，重复行不重复计数。",
+                "来源：本地名单 + 公开主体身份/候选快照。企业名与信用代码保留名单原文；N 只按独立主体计，重复行不重复计数。",
                 MAPPING_COLUMNS,
                 view.mappings,
                 formats,

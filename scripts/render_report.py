@@ -45,6 +45,7 @@ from typing import Any, Mapping, Sequence
 from common import OUTPUT, SkillError, output_path, read_json
 from report_model import (
     BASE_PORTRAIT_TITLES,
+    CONCLUSION_HIGHLIGHT_CSS,
     MISSING,
     NA,
     PORTRAIT_PANEL_SECTIONS,
@@ -60,6 +61,7 @@ from report_model import (
     count_text,
     group_source_label,
     has_value,
+    highlight_conclusion_html,
     insight_rows,
     metric_rows,
     mode_label,
@@ -67,6 +69,7 @@ from report_model import (
     plain_text,
     product_name,
     ratio_text,
+    scrub_public_copy,
     sentence_list,
     topic_label,
     unique_texts,
@@ -159,7 +162,11 @@ MODEL_GROUP_HTML_COLUMNS = [
 
 
 def _e(value: Any) -> str:
-    return html.escape(value_text(value), quote=True)
+    return html.escape(scrub_public_copy(value_text(value)), quote=True)
+
+
+def _eh(value: Any) -> str:
+    return highlight_conclusion_html(_e(value))
 
 
 def _plain(value: Any) -> str:
@@ -963,7 +970,7 @@ details.appendix .table-source{color:var(--muted)}
   .rep-line a[href^="#table-"]{display:none !important}
   a{color:inherit;text-decoration:none}
 }
-"""
+""" + CONCLUSION_HIGHLIGHT_CSS
 
 
 def _short(value: Any, limit: int = 120) -> str:
@@ -998,7 +1005,7 @@ def _cover_findings_html(view: ReportView) -> str:
             '<div class="cover-finding">'
             f'<div class="cf-head"><b>{_e(item["title"] or "业务发现")}</b>'
             f'<span class="badge {badge_class}">{_e(item["claim_type"])}</span></div>'
-            f'<p>{_e(_short(item["finding"] or item["interpretation"], 150))}</p></div>'
+            f'<p>{_eh(_short(item["finding"] or item["interpretation"], 150))}</p></div>'
         )
     return (
         '<div class="cover-findings"><p class="cover-index-label">KEY FINDINGS · 核心发现</p>'
@@ -1131,9 +1138,9 @@ def _summary_chapter(view: ReportView) -> tuple[str, str, str] | None:
         return None
     body = []
     if view.summary and view.summary != view.abstract:
-        body.append(f'<p class="lead">{_e(view.summary)}</p>')
+        body.append(f'<p class="lead">{_eh(view.summary)}</p>')
     if view.executive:
-        body.append('<ul class="exec-list">' + "".join(f"<li>{_e(line)}</li>" for line in view.executive) + "</ul>")
+        body.append('<ul class="exec-list">' + "".join(f"<li>{_eh(line)}</li>" for line in view.executive) + "</ul>")
     if not body:
         return None
     note = "只复述冻结报告中的业务判断；接口事实、用户自报与模型推断在专节分列。"
@@ -1416,7 +1423,7 @@ def _distributions_chapter(view: ReportView, counter: _TableCounter) -> tuple[st
             ),
             table_id="table-distribution-print",
             caption="基础分布摘要（每维度前 3 项）",
-            source=_source_join("来源：MCP 基础证据与本地名单统计", view.period),
+            source=_source_join("来源：公开企业基础证据与本地名单统计", view.period),
             note="打印版只展示关键分布；完整分布见同批次工作簿。小样本计数不作主导性结论。",
             counter=counter,
             numbered=False,
@@ -1432,7 +1439,7 @@ def _distributions_chapter(view: ReportView, counter: _TableCounter) -> tuple[st
         ),
         table_id="table-distribution",
         caption="基础画像分布与有效分母",
-        source=_source_join("来源：MCP 基础证据与本地名单统计", view.period),
+        source=_source_join("来源：公开企业基础证据与本地名单统计", view.period),
         note="业务关键词按覆盖企业数计；多标签逐值计算，合计可大于 N。未披露、不适用、未查不与 0 合并。",
         counter=counter,
         limit=800,
@@ -1513,7 +1520,7 @@ def _topic_chapter(
             ),
             table_id="table-topic-print",
             caption="已确认专题关键观察（打印摘要）",
-            source=_source_join("来源：专题方案与已取得 MCP 证据", view.period),
+            source=_source_join("来源：专题方案与已取得公开专题证据", view.period),
             note="只列关键汇总行；缺报为未知，不是零；完整企业级明细见同批次工作簿。",
             counter=counter,
             numbered=False,
@@ -1531,7 +1538,7 @@ def _topic_chapter(
                 ),
                 table_id="table-topic-summary",
                 caption="专题汇总：指标、分母与来源",
-                source=_source_join("来源：专题计划与已取得 MCP 证据", view.period),
+                source=_source_join("来源：专题计划与已取得公开专题证据", view.period),
                 note="汇总行 N/A/K/H 是覆盖计数；缺报为未知，不是零；不把历史快照写成实时意向。",
                 counter=counter,
                 limit=400,
@@ -1590,13 +1597,13 @@ def _insights_chapter(view: ReportView, shown_evidence: set[str]) -> tuple[str, 
             meta.append(cohort)
         body = []
         if insight["finding"]:
-            body.append(f'<p class="i-body">{_e(insight["finding"])}</p>')
+            body.append(f'<p class="i-body">{_eh(insight["finding"])}</p>')
         if insight["interpretation"]:
-            body.append(f'<p class="i-sub"><b>业务含义：</b>{_e(insight["interpretation"])}</p>')
+            body.append(f'<p class="i-sub"><b>业务含义：</b>{_eh(insight["interpretation"])}</p>')
         if insight["counterexample"]:
-            body.append(f'<p class="i-sub"><b>反例 / 不符合：</b>{_e(insight["counterexample"])}</p>')
+            body.append(f'<p class="i-sub"><b>反例 / 不符合：</b>{_eh(insight["counterexample"])}</p>')
         if insight["limitation"]:
-            body.append(f'<p class="i-sub"><b>局限：</b>{_e(insight["limitation"])}</p>')
+            body.append(f'<p class="i-sub"><b>局限：</b>{_eh(insight["limitation"])}</p>')
         if refs:
             body.append(f'<p class="i-sub"><b>证据：</b>{refs}</p>')
         print_class = " print-skip" if index >= 6 else ""
@@ -3299,7 +3306,7 @@ def build_html(
         f"{mode_badge}</div>"
         f'<div class="cover-main"><p class="cover-kicker">名单确权 · 客群差异 · 证据索引</p>'
         f"<h1>{_e(view.title)}</h1>"
-        f'<p class="cover-lead">{_e(headline)}</p>'
+        f'<p class="cover-lead">{_eh(headline)}</p>'
         f'<div class="cover-meta">{chips}</div>'
         f"{_metric_cards_html(view)}"
         f"{_cover_scope_html(view, include_business=not subject_chips)}"
@@ -4092,7 +4099,7 @@ def render_markdown(
                     ["dimension", "value", "N", "A", "K", "H", "ratio_ka", "ratio_hk", "ratio_hn", "unknown_count"],
                 ),
                 caption="基础画像分布与有效分母",
-                source=f"MCP 基础证据与本地名单统计{(' · ' + view.period) if view.period else ''}",
+                source=f"公开企业基础证据与本地名单统计{(' · ' + view.period) if view.period else ''}",
                 note="业务关键词按覆盖企业数计；多标签逐值计算，合计可大于 N。",
                 limit=800,
                 counter=counter,
@@ -4133,7 +4140,7 @@ def render_markdown(
                         ["cohort_key", "topic", "product_name", "metric", "value", "unit", "N", "A", "K", "H", "ratio_ka", "ratio_hk", "ratio_hn", "evidence_ids"],
                     ),
                     caption="专题汇总：指标、分母与来源",
-                    source="专题计划与已取得 MCP 证据",
+                    source="专题计划与已取得公开专题证据",
                     note="缺报为未知，不是零；历史快照不写成实时意向。",
                     limit=400,
                     counter=counter,
@@ -4281,7 +4288,7 @@ def render_markdown(
     if with_workbook:
         lines.append("- **配套工作簿**：同批次《客户画像明细与分群依据》Excel 由同一冻结报告生成。")
     lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
+    return scrub_public_copy("\n".join(lines).rstrip() + "\n")
 
 
 # --------------------------------------------------------------------------- #

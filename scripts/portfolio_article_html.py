@@ -6,6 +6,8 @@ from collections.abc import Callable
 from html import escape as e
 from typing import Any
 
+from report_model import CONCLUSION_HIGHLIGHT_CSS, highlight_conclusion_html, scrub_public_copy
+
 _LABEL = re.compile(r'^(依据|建议|需核实)：(.*)$')
 _NUMBERED = re.compile(r'^(\d+)\.\s+(.*)$')
 _SUBSCRIPT = re.compile(r"(?<=[A-Za-zΣ)])_(?:\{([^{}]+)\}|([A-Za-z0-9])(?![A-Za-z0-9]))")
@@ -19,12 +21,13 @@ _NUMBER_PHRASE = re.compile(
 )
 
 
-def _inline(text: str) -> str:
-    """Escape text and typeset simple subscripts ("w_d", "Σ_{d ∈ Known(i)}")."""
+def _inline(text: str, *, highlight: bool = True) -> str:
+    """Escape text, typeset simple subscripts, and apply semantic highlights."""
     def sub(match: re.Match[str]) -> str:
         return f"<sub>{match.group(1) or match.group(2)}</sub>"
 
-    return _SUBSCRIPT.sub(sub, e(text))
+    rendered = _SUBSCRIPT.sub(sub, e(scrub_public_copy(text)))
+    return highlight_conclusion_html(rendered) if highlight else rendered
 
 
 def _paragraphs(lines: list[str]) -> str:
@@ -561,6 +564,7 @@ ARTICLE_CSS = r"""
   .portfolio-article .article-arch-rows>div{grid-template-columns:1fr;gap:2px}
   .portfolio-article .article-arch-head{flex-wrap:wrap;gap:6px}
 }
+""" + CONCLUSION_HIGHLIGHT_CSS + r"""
 @media print{
   .portfolio-article.page{width:auto !important;max-width:none !important;margin:0 !important;padding:0 !important;border:0 !important;border-radius:0 !important;box-shadow:none !important;background:#fff !important}
   .portfolio-article{color:#111;font-size:9.5pt;line-height:1.72}

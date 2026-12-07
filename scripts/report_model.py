@@ -142,7 +142,7 @@ MODEL_STATUS_LABELS = {
 }
 
 KEY_LABELS = {
-    "mcp_server": "MCP 服务",
+    "mcp_server": "数据服务",
     "tools": "实际调用工具",
     "products": "实际使用数据产品",
     "snapshot_id": "结果快照",
@@ -232,6 +232,80 @@ KEY_LABELS = {
     "noise_count": "未归群数",
     "noise_ratio": "未归群占比",
 }
+
+_PUBLIC_COPY_SUBS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"customer-cohort-profile-mcp-server", re.I), "公开企业画像数据服务"),
+    (re.compile(r"[a-z0-9_-]+-mcp-server", re.I), "公开企业数据服务"),
+    (re.compile(r"MCP\s*read_page\s*快照", re.I), "企业数据分页快照"),
+    (re.compile(r"已下载\s*read_page\s*视图", re.I), "已采集企业画像视图"),
+    (re.compile(r"MCP\s*portrait_read", re.I), "企业画像数据视图"),
+    (re.compile(r"MCP\s*身份/候选快照", re.I), "公开主体身份/候选快照"),
+    (re.compile(r"MCP\s*身份/候选视图", re.I), "冻结快照的身份/候选视图"),
+    (re.compile(r"MCP\s*基础证据", re.I), "公开企业基础证据"),
+    (re.compile(r"MCP\s*覆盖视图", re.I), "冻结快照的覆盖视图"),
+    (re.compile(r"MCP\s*证据", re.I), "公开企业证据"),
+    (re.compile(r"MCP\s*服务", re.I), "数据服务"),
+    (re.compile(r"跨\s*MCP", re.I), "跨业务域"),
+    (re.compile(r"单\s*MCP", re.I), "单业务域"),
+    (re.compile(r"(?<![A-Za-z0-9_])MCP(?![A-Za-z0-9_])", re.I), "企业数据服务"),
+)
+
+
+def scrub_public_copy(text: str) -> str:
+    """Replace internal engineering/protocol jargon with business-facing wording."""
+    if not text:
+        return ""
+    out = str(text)
+    for pattern, repl in _PUBLIC_COPY_SUBS:
+        out = pattern.sub(lambda _m, r=repl: r, out)
+    return out
+
+
+_HL_TOKEN_RE = re.compile(
+    r"(?P<tag>核心主力客群|主力客群|垂直协同客群|核心客群|高价值客群|核心样本|典型客群|重点客群|核心定位|头部客群|长尾客群|高优先|一类客户|二类客户)"
+    r"|(?P<risk>高风险|风险集中|经营异常|失信被执行|严重不足|失真|误判|禁止|不应直接|不可外推|存在断点|需排除|未匹配)"
+    r"|(?P<up>显著高于|明显高于|高度集中|高度重合|稳步上升|持续扩大|优先扩样|优先切入|核心支撑|明显集中|领先|核心优势|核心贡献)"
+    r"|(?P<warn>部分覆盖|覆盖不足|待核实|边界|局限|仅探索|未通过验证|反例|异质|分散|长尾|样本偏小|未披露|未知)"
+    r"|(?P<act>建议优先|建议先|优先验证|优先筛选|重点核实|分层跟进|按主赛道|扩样线索|下一步|排查并|重点跟进|优先复核)"
+    r"|(?P<kw>客群定位|业务共性|业务相似度|主营业务|实体制造|生产加工|研发配套|产业链|技术能力|规模档位|区域集中|资质认证|招投标|专利|存量客户|相似客户)"
+    r"|(?P<num>(?<![A-Za-z0-9_])\d[\d,]*(?:\.\d+)?(?:\s*(?:[%％]|家|项|件|条|个|类|人|年|亿元|万元|倍|分|种|对|行|批次))(?![A-Za-z0-9_]))"
+)
+_HTML_TAG_SPLIT_RE = re.compile(r"(<[^>]+>)")
+
+
+def highlight_conclusion_html(escaped_html: str) -> str:
+    """Apply 7-class semantic conclusion highlighting to already-escaped HTML."""
+    if not escaped_html:
+        return ""
+    parts = _HTML_TAG_SPLIT_RE.split(escaped_html)
+    out: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        if part.startswith("<") and part.endswith(">"):
+            out.append(part)
+            continue
+        out.append(
+            _HL_TOKEN_RE.sub(
+                lambda m: f'<span class="hl-{m.lastgroup}">{m.group(0)}</span>',
+                part,
+            )
+        )
+    return "".join(out)
+
+
+CONCLUSION_HIGHLIGHT_CSS = (
+    ".hl-tag,.hl-num,.hl-kw,.hl-up,.hl-warn,.hl-risk,.hl-act{"
+    "padding:0 3px;border-radius:3px;font-weight:700;"
+    "-webkit-print-color-adjust:exact;print-color-adjust:exact}"
+    ".hl-tag{background:#e6f0fa;color:#0f3a66}"
+    ".hl-num{background:#eef4fb;color:#0c2d52;font-variant-numeric:tabular-nums}"
+    ".hl-kw{background:#eef6f5;color:#0e5f5c}"
+    ".hl-up{background:#e7f6ee;color:#0c6b3f}"
+    ".hl-warn{background:#fef5e6;color:#93570b}"
+    ".hl-risk{background:#fdecec;color:#9b1c1c}"
+    ".hl-act{background:#f0ecfe;color:#4c2889}"
+)
 
 PRIVATE_KEYS = frozenset(
     {
@@ -1682,20 +1756,20 @@ class ReportView:
                 elif key in {"generated_at", "as_of"}:
                     value = display_datetime(value)
                 else:
-                    value = value_text(value)
-                pairs.append((key_label(key), value))
+                    value = scrub_public_copy(value_text(value))
+                pairs.append((key_label(key), scrub_public_copy(value)))
         for label, value in flatten_items(self.source.get("quality_report")):
-            pairs.append((f"数据质量 · {label}", value))
+            pairs.append((f"数据质量 · {label}", scrub_public_copy(value)))
         for item in as_list(self.source.get("sources")):
             if isinstance(item, Mapping):
                 for label, value in flatten_items(item):
-                    pairs.append((f"来源 · {label}", value))
+                    pairs.append((f"来源 · {label}", scrub_public_copy(value)))
             elif has_value(item):
-                pairs.append(("来源明细", value_text(item)))
+                pairs.append(("来源明细", scrub_public_copy(value_text(item))))
         return pairs
 
     def caliber_pairs(self) -> list[tuple[str, str]]:
-        return flatten_items(self.caliber)
+        return [(scrub_public_copy(label), scrub_public_copy(value)) for label, value in flatten_items(self.caliber)]
 
     def subject_pairs(self) -> list[tuple[str, str]]:
         pairs = []

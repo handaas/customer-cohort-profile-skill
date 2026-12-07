@@ -31,10 +31,12 @@ import os
 import re
 import shutil
 import sys
+import threading
+import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, AsyncIterator, Mapping
+from typing import Any, AsyncIterator, Mapping, Sequence
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
@@ -867,6 +869,70 @@ async def _open_streams(settings: ConnectionSettings) -> AsyncIterator[tuple[Any
 
 
 # ---------------------------------------------------------------------------
+# Per-product rate limiter (default 5 QPS per identical product_id)
+# ---------------------------------------------------------------------------
+
+DEFAULT_PRODUCT_QPS = 5.0
+
+
+def _resolve_product_qps(default: float = DEFAULT_PRODUCT_QPS) -> float:
+    raw = os.environ.get("HANDAAS_PRODUCT_QPS")
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        val = float(str(raw).strip())
+    except ValueError:
+        return default
+    if val != val or val == float("inf") or val == float("-inf"):
+        return default
+    return val
+
+
+class _AsyncProductRateLimiter:
+    """相同 product_id 的异步频率限制器（默认 5 QPS，不同商品互不阻塞）。"""
+
+    def __init__(self, qps: float | None = None) -> None:
+        self._fixed_qps = qps
+        self._lock = threading.Lock()
+        self._next_allowed: dict[str, float] = {}
+
+    def _qps(self) -> float:
+        return _resolve_product_qps() if self._fixed_qps is None else self._fixed_qps
+
+    def _reserve_wait(self, product_ids: Sequence[str]) -> float:
+        qps = self._qps()
+        keys = tuple(dict.fromkeys(pid for pid in product_ids if pid))
+        if qps <= 0 or not keys:
+            return 0.0
+        interval = 1.0 / qps
+        with self._lock:
+            now = time.monotonic()
+            if len(self._next_allowed) > 1024:
+                self._next_allowed = {k: v for k, v in self._next_allowed.items() if v > now}
+            scheduled = max([now, *(self._next_allowed.get(k, now) for k in keys)])
+            next_slot = scheduled + interval
+            for k in keys:
+                self._next_allowed[k] = next_slot
+            return max(0.0, scheduled - now)
+
+    async def acquire(self, *product_ids: str) -> float:
+        wait = self._reserve_wait(product_ids)
+        if wait > 0:
+            await asyncio.sleep(wait)
+        return wait
+
+    def reset(self, product_id: str | None = None) -> None:
+        with self._lock:
+            if product_id is None:
+                self._next_allowed.clear()
+            else:
+                self._next_allowed.pop(product_id, None)
+
+
+_PRODUCT_RATE_LIMITER = _AsyncProductRateLimiter()
+
+
+# ---------------------------------------------------------------------------
 # Public client
 # ---------------------------------------------------------------------------
 
@@ -963,6 +1029,7 @@ class MCPClient:
             raise MCPError("invalid_arguments", "MCP 工具参数必须是 JSON 对象。")
         if not self._verified:
             await self.verify_tools()
+        await _PRODUCT_RATE_LIMITER.acquire(TOOL_PRODUCTS[name])
         try:
             result = await asyncio.wait_for(
                 self._session.call_tool(name, payload),
