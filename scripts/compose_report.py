@@ -397,9 +397,19 @@ def deliver(a, run, request, rows, views, metadata, scope):
         for key, dest in paths.items():
             dest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             os.replace(stage[key], dest)
+    # Also place user-friendly named copies at the top of the run directory alongside archived deliveries/<signature>/
+    import shutil
+    safe_proj = re.sub(r'[\\/:*?"<>|\s]+', '_', str(run.name or '客群画像')).strip('_') or '客群画像'
+    named_files: dict[str, str] = {}
+    for key, dest in paths.items():
+        if dest.is_file() and dest.suffix.lower() in ('.html', '.pdf', '.xlsx', '.md'):
+            friendly = run / f'存量客户多维画像报告_{safe_proj}{dest.suffix.lower()}'
+            shutil.copy2(dest, friendly)
+            named_files[key] = str(friendly)
     receipt = {'run':run.name, 'status':'dry_run' if metadata['mode']=='dry-run' else 'delivered',
                'snapshot_id':metadata['snapshot_id'], 'complete':metadata['complete'], 'row_count':len(rows),
-               'subject_count': len(report['core_analysis']['profiles']), 'files':{k:str(p) for k,p in paths.items()}}
+               'subject_count': len(report['core_analysis']['profiles']), 'files':{k:str(p) for k,p in paths.items()},
+               'named_files': named_files}
     write_json(manifest, receipt)
     return receipt
 

@@ -394,6 +394,85 @@ def _target_archetypes_panel(ctx, matrix: dict, similarity: dict, core_dirs: lis
     non_empty_specs = [(title, members, summary_desc, action_desc)
                        for title, members, summary_desc, action_desc in archetype_specs if members]
 
+    # When virtually all enterprises collapse into a single manufacturing bucket (e.g. >=85% & N>=8),
+    # further sub-stratify core_mfg into mutually exclusive empirical scale/capability sub-tiers
+    # so cohort modeling preserves differentiation while strictly maintaining sum(counts) == ctx.N.
+    sub_stratified = False
+    if core_mfg and len(core_mfg) >= 8 and (len(non_empty_specs) == 1 or len(core_mfg) / max(1, ctx.N) >= 0.85):
+        tier_lead, tier_growth, tier_base = set(), set(), set()
+        for sid in sorted(core_mfg):
+            m = matrix[sid]
+            sz = str(m.get('size') or '')
+            ip_v = str(m.get('ip') or '')
+            cred_v = str(m.get('credential') or '')
+            cap_v = str(m.get('capital') or '')
+            is_large_mid = any(k in sz for k in ('大型', '中型'))
+            has_hi_cap = any(k in cap_v for k in ('5000万', '1亿', '亿元'))
+            has_rd = ip_v == '发明专利持有' or cred_v == '高新/专精特新'
+            if is_large_mid or (has_hi_cap and has_rd):
+                tier_lead.add(sid)
+            elif has_rd or sid in factory_hits or cred_v == '规上或持证':
+                tier_growth.add(sid)
+            else:
+                tier_base.add(sid)
+        sub_candidates = [
+            (
+                '核心制造一梯队｜大中型骨干制造企业',
+                tier_lead,
+                '规模达大中型或具备高注册资本与发明专利/高新资质的骨干实体制造客户，决策链条规范、产线体量较大。',
+                '按大客户直客标准配置技术方案与商务团队，优先核验多基地扩产与年度集采需求。',
+            ),
+            (
+                '核心制造二梯队｜专精高新与研发型制造企业',
+                tier_growth,
+                '持有发明专利、高新/专精特新资质或明确工厂工艺实证的成长型制造主体，技术迭代需求清晰。',
+                '围绕细分工艺升级与单机/产线改造切入，作为重点批量拓展的标准化样板客群。',
+            ),
+            (
+                '核心制造三梯队｜区域中小配套制造企业',
+                tier_base,
+                '中小规模及常规配套加工制造主体，公开研发资质较少，采购更关注交付周期与性价比。',
+                '通过区域渠道伙伴或标准化产品包低成本触达，按实盘需求择优转化。',
+            ),
+        ]
+        valid_subs = [spec for spec in sub_candidates if spec[1]]
+        if len(valid_subs) < 2:
+            # When scale & capability are uniform across core_mfg (e.g. all large high-tech enterprises),
+            # sub-stratify cleanly by empirical secondary industry tracks (top 3 + remaining).
+            ind_groups: dict[str, set[str]] = {}
+            for sid in sorted(core_mfg):
+                ind2 = str(matrix[sid].get('industry_l2') or '').strip() or '其他细分行业'
+                ind_groups.setdefault(ind2, set()).add(sid)
+            ranked_inds = sorted(ind_groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+            if len(ranked_inds) >= 2:
+                ind_specs = []
+                used_sids: set[str] = set()
+                for idx_i, (ind_nm, sids) in enumerate(ranked_inds[:3], 1):
+                    if len(sids) < 2:
+                        continue
+                    used_sids |= sids
+                    ind_specs.append((
+                        f'核心细分客群{idx_i}｜{ind_nm}',
+                        sids,
+                        f'同属核心实体制造基线，工商主营聚焦「{ind_nm}」细分赛道，适合按工艺场景独立设计方案。',
+                        f'以「{ind_nm}」典型应用案例与技术规格切入，单独提炼该赛道拓展话术与标杆客户清单。',
+                    ))
+                rest_sids = core_mfg - used_sids
+                if rest_sids:
+                    ind_specs.append((
+                        f'核心细分客群{len(ind_specs) + 1}｜其他配套制造与技术服务',
+                        rest_sids,
+                        '分布于其余多个长尾细分行业的实体制造及研发配套主体，需求场景相对多元。',
+                        '按具体业务关键词二次分流跟进，优先评估与核心赛道工艺相近的配套主体。',
+                    ))
+                if len(ind_specs) >= 2:
+                    valid_subs = ind_specs
+        if len(valid_subs) >= 2:
+            sub_stratified = True
+            non_empty_specs = valid_subs + [
+                spec for spec in non_empty_specs if spec[1] is not core_mfg
+            ]
+
     for title, members, summary_desc, action_desc in non_empty_specs:
         ordered_members = sorted(members)
         ind_top = _dominant_top([matrix[s].get('industry_l2', '') for s in ordered_members], 2)
@@ -461,7 +540,13 @@ def _target_archetypes_panel(ctx, matrix: dict, similarity: dict, core_dirs: lis
 
     primary_count = len(core_mfg) + len(vertical_comp)
     primary_pct = 100.0 * primary_count / ctx.N if ctx.N else 0.0
-    if core_mfg:
+    if sub_stratified:
+        sub_desc = '、'.join(f'{t.split("｜")[-1]} {len(m)} 家' for t, m, _, _ in non_empty_specs)
+        finding = (
+            f'按“实证经营角色 × 企业体量与研发资质”将 {ctx.N} 家客户互斥细分为 {len(non_empty_specs)} 类目标客群梯队'
+            f'（各层级企业数之和严格等于 {ctx.N} 家）：{sub_desc}；其中实体制造主体合计 {len(core_mfg)} 家（占 {100.0 * len(core_mfg) / ctx.N:.1f}%）。'
+        )
+    elif core_mfg:
         finding = (
             f'按“实证经营角色 × 核心业务方向”将 {ctx.N} 家客户互斥归并为 {len(non_empty_specs)} 类目标客群层级'
             f'（各层级企业数之和严格等于 {ctx.N} 家）：其中核心实体制造 {len(core_mfg)} 家、'
