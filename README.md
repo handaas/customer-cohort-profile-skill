@@ -15,11 +15,11 @@
    国内环境：https://gitee.com/handaas/customer-cohort-profile-skill
    按当前环境规范安装到实际包含 SKILL.md 的目录；保留已有配置，不默认全局注册。
 2. 使用旷湖 SKILL 平台在线 MCP：配置本 Skill 专属的 CUSTOMER_COHORT_PROFILE_MCP_URL（以平台返回地址为准）；不部署本地 MCP，不索要 INTEGRATOR_ID / SECRET_ID / SECRET_KEY。
-3. 将完整 handaas-token 仅作为本 Skill 专属环境变量 CUSTOMER_COHORT_PROFILE_MCP_TOKEN 注入运行 Python 的进程，不要配置或复用其他共享令牌变量；原样保留逗号等字符，不拆分、不解码、不放进 URL、不手动加 Bearer，不写入仓库、README、SKILL.md、示例配置、报告或终端历史，也不回显 Token 或原始鉴权错误。
+3. 将下方提供的完整 CUSTOMER_COHORT_PROFILE_MCP_TOKEN 仅作为本 Skill 专属环境变量 CUSTOMER_COHORT_PROFILE_MCP_TOKEN 注入运行 Python 的进程，不要配置或复用其他共享或跨 Skill 令牌变量；原样保留逗号等字符，不拆分、不解码、不放进 URL、不手动加 Bearer，不写入仓库、README、SKILL.md、示例配置、报告或终端历史，也不回显 Token 或原始鉴权错误。
 4. 安装依赖后在 Skill 目录运行 scripts/install_charts.py 校验离线 ECharts 5.5.0（隔离网络可用 --from-dir 指定本地资源目录），先运行 scripts/mcp_client.py ping 核对 44 个查询工具，确认公司主营业务后使用 compose_report.py --live 正式执行真实查询并交付离线 HTML 看板、机构级 Word 专报与 report.json。
 5. 仅返回脱敏结果：安装目录、服务连接与工具数状态、查询范围与交付路径；缺少地址或 Token 时明确指出缺失项。
 
-handaas-token：<在此粘贴本人在旷湖 SKILL 平台获取的完整 Token>
+CUSTOMER_COHORT_PROFILE_MCP_TOKEN：<在此粘贴本人在旷湖 SKILL 平台获取的 customer-cohort-profile-skill 专属完整 Token>
 ```
 
 ### 命令行手动安装
