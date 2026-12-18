@@ -16,7 +16,7 @@
    按当前环境规范安装到实际包含 SKILL.md 的目录；保留已有配置，不默认全局注册。
 2. 使用旷湖 SKILL 平台在线 MCP：配置本 Skill 专属的 CUSTOMER_COHORT_PROFILE_MCP_URL（以平台返回地址为准）；不部署本地 MCP，不索要 INTEGRATOR_ID / SECRET_ID / SECRET_KEY。
 3. 将下方提供的完整 CUSTOMER_COHORT_PROFILE_MCP_TOKEN 仅作为本 Skill 专属环境变量 CUSTOMER_COHORT_PROFILE_MCP_TOKEN 注入运行 Python 的进程，不要配置或复用其他共享或跨 Skill 令牌变量；原样保留逗号等字符，不拆分、不解码、不放进 URL、不手动加 Bearer，不写入仓库、README、SKILL.md、示例配置、报告或终端历史，也不回显 Token 或原始鉴权错误。
-4. 安装依赖后在 Skill 目录运行 scripts/install_charts.py 校验离线 ECharts 5.5.0（隔离网络可用 --from-dir 指定本地资源目录），先运行 scripts/mcp_client.py ping 核对 44 个查询工具，确认公司主营业务后使用 compose_report.py --live 正式执行真实查询并交付离线 HTML 看板、机构级 Word 专报与 report.json。
+4. 安装依赖后在 Skill 目录运行 scripts/install_charts.py 校验离线 ECharts（隔离网络可用 --from-dir 指定本地资源目录），先运行 scripts/mcp_client.py ping 核对 44 个查询工具，确认公司主营业务后使用 compose_report.py --live 正式执行真实查询并交付离线 HTML 看板、机构级 Word 专报与 report.json。
 5. 仅返回脱敏结果：安装目录、服务连接与工具数状态、查询范围与交付路径；缺少地址或 Token 时明确指出缺失项。
 
 CUSTOMER_COHORT_PROFILE_MCP_TOKEN：<在此粘贴本人在旷湖 SKILL 平台获取的 customer-cohort-profile-skill 专属完整 Token>
@@ -38,7 +38,7 @@ Python 3.10+；生成含图表的 HTML 看板需要 Node.js，生成含高清嵌
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-python scripts/install_charts.py                # 安装阶段；固定版本 + SHA-256
+python scripts/install_charts.py                # 安装阶段；锁定资源 + SHA-256 校验
 # 隔离网络：python scripts/install_charts.py --from-dir /path/to/verified/echarts-assets
 python scripts/validate_config.py --allow-placeholders
 ```
@@ -47,7 +47,7 @@ python scripts/validate_config.py --allow-placeholders
 
 ## MCP：只负责查数，凭证留在服务进程
 
-本 Skill 连接新版「企业客户画像洞察 MCP」。MCP 只提供 44 个 `portrait_query_*` 查询工具，每次查一个数据产品的一页；名单、确权计划、进度、证据和报告都由 Skill 在本机管理。不支持旧版七个工作流工具。客户端 `scripts/mcp_client.py` 已针对 Streamable HTTP SSE 分帧与 Unicode 行分隔符（U+2028/U+2029）做安全解析加固，分页默认按接口上限取每页 50 条，中小型客群（≤50 家）默认支持 2 页深度采集、大型客群（>50 家）自动限制为 1 页防止调用量激增。
+本 Skill 连接「企业客户画像洞察 MCP」，提供 44 个 `portrait_query_*` 查询工具，每次查一个数据产品的一页；名单、确权计划、进度、证据和报告均由 Skill 在本机管理。客户端 `scripts/mcp_client.py` 已针对 Streamable HTTP SSE 分帧与 Unicode 行分隔符（U+2028/U+2029）做安全解析加固，分页默认按接口上限取每页 50 条，中小型客群（≤50 家）默认支持 2 页深度采集、大型客群（>50 家）自动限制为 1 页防止调用量激增。
 
 专用 Streamable HTTP 配置：`CUSTOMER_COHORT_PROFILE_MCP_URL`、`CUSTOMER_COHORT_PROFILE_MCP_TOKEN`。不要将令牌写进 URL，也不复用其他服务的令牌。
 
@@ -58,11 +58,11 @@ export HANDAAS_MCP_SERVER_ROOT="$(cd ../../handaas-mcp-server && pwd)"
 export HANDAAS_UNIFIED_ENV="$HANDAAS_MCP_SERVER_ROOT/customer-cohort-profile-mcp-server/.env"
 export CUSTOMER_COHORT_PROFILE_MCP_PYTHON="$HANDAAS_MCP_SERVER_ROOT/customer-cohort-profile-mcp-server/mcp_env/bin/python"
 PORTRAIT_LIVE=0 python scripts/mcp_client.py ping  # 仅验证工具清单，不访问旷湖
-# 新版服务缺省即开启真实上游查询（仅旧配置显式设 PORTRAIT_LIVE=0 时禁用）；实际执行仍须提交确认单并加 --live
+# 服务缺省开启真实上游查询（仅显式设 PORTRAIT_LIVE=0 时禁用）；实际执行仍须提交确认单并加 --live
 # unset PORTRAIT_LIVE
 ```
 
-`HANDAAS_UNIFIED_ENV` 由服务包装器在子进程内读取；它必须是一整组与目标对接器匹配的配置。使用非默认对接器时，将 `HANDAAS_INTEGRATOR_ID` 设为对应的对接器 ID。私密环境不要共享 `output/`、数据库、确认单或快照。每次查询可能计费；`--live` 允许在已确认的企业、专题和期间范围内访问旷湖（调用量仅统计提示，不做硬性拦截）。新版服务缺省允许真实查询；若旧 `.env` 或进程环境显式保留了 `PORTRAIT_LIVE=0`，须删除该设置或设为 `1`。先以合成数据离线验证，不能把 `ping` 当成已验证接口授权或有数据。
+`HANDAAS_UNIFIED_ENV` 由服务包装器在子进程内读取；它必须是一整组与目标对接器匹配的配置。使用非默认对接器时，将 `HANDAAS_INTEGRATOR_ID` 设为对应的对接器 ID。私密环境不要共享 `output/`、数据库、确认单或快照。每次查询可能计费；`--live` 允许在已确认的企业、专题和期间范围内访问旷湖（调用量仅统计提示，不做硬性拦截）。服务缺省允许真实查询；若 `.env` 或进程环境显式设置了 `PORTRAIT_LIVE=0`，须删除该设置或设为 `1`。先以合成数据离线验证，不能把 `ping` 当成已验证接口授权或有数据。
 
 ## 从名单到交付
 
@@ -89,11 +89,11 @@ python scripts/compose_report.py --run 客户结构 --overview
 python scripts/compose_report.py --run 客户结构 --review-snapshot snap_...
 # 补页后给全名单交付：合并该快照链同期间已查证的企业和产品，不再次调用 MCP
 python scripts/compose_report.py --run 客户结构 --publish-snapshot snap_...
-# 已有同批基础或深查 report.json：离线重编 V3 交付包（HTML + Word .docx + report.json）
-python scripts/compose_report.py --from-report "output/客户结构/deliveries/<版本>/report.json" --out-dir 组合洞察
+# 已有同批基础或深查 report.json：离线重编交付包（HTML + Word .docx + report.json）
+python scripts/compose_report.py --from-report "output/客户结构/deliveries/<快照>/report.json" --out-dir 组合洞察
 ```
 
-`--review-snapshot` 按当前分析版本重开确认单：保留原主体、证据和已提交的确认记录；分析规则或产品目录变更时不覆盖旧表单。只复算共性及待补事项，不自动请求接口。
+`--review-snapshot` 按当前分析规则重开确认单：保留原主体、证据和已提交的确认记录；分析规则或产品目录变更时不覆盖旧表单。只复算共性及待补事项，不自动请求接口。
 `--publish-snapshot` 对基础快照按可证实的发现选题；对专题快照只读取本批归档及已确认范围。最后一次只给一家企业补页不会把整批分母缩成 1；不同截点、统计期或另一分支不合并。
 
 深查与离线重编交付“以找共性、定客群为核心”的多维度 B2B 客户画像与业务识别报告。跨行业整合十板块企业数据（工商照面、企业实力与资质规模、组织与对外投资、招聘与人才、专利与知识产权、商标与品牌、官网与推广触达、招投标与供应链、进出口外贸、制造工厂与渠道电商）：
@@ -119,12 +119,12 @@ python scripts/compose_report.py --from-report "output/客户结构/deliveries/<
 
 以下路径均为本机批次目录；远端仓库不包含 `output/`，不作为远端可访问链接。
 
-- `output/<批次>/forms/<版本>/review.html`：离线范围与预计调用统计查看页（无需下载确认单 JSON，直接提醒确认后继续执行）。
-- `output/<批次>/deliveries/<版本>/` 与 `output/<批次>/` 默认同步交付 **V3 三件套**：`存量客户多维画像报告_<批次>.html` / `report.html`（离线交互看板，关闭 JavaScript 仍有静态图）、`存量客户多维画像报告_<批次>.docx` / `report.docx`（机构级可编辑 Word 专报，内置独立 A4 场景封面与插图、全包 `微软雅黑` + `zh-CN`、「数据洞察」、高清图表与文末两个附录，并经 `portfolio_docx.py` `audit_docx_quality` 交付检查）、`report.json`（冻结结构化数据与逐行证据）；V3 默认不再生成 `.md`、`.pdf` 与 `.xlsx`。
+- `output/<批次>/forms/<快照>/review.html`：离线范围与预计调用统计查看页（无需下载确认单 JSON，直接提醒确认后继续执行）。
+- `output/<批次>/deliveries/<快照>/` 与 `output/<批次>/` 默认同步交付标准三件套：`存量客户多维画像报告_<批次>.html` / `report.html`（离线交互看板，关闭 JavaScript 仍有静态图）、`存量客户多维画像报告_<批次>.docx` / `report.docx`（机构级可编辑 Word 专报，内置独立 A4 场景封面与插图、全包 `微软雅黑` + `zh-CN`、「数据洞察」、高清图表与文末两个附录，并经 `portfolio_docx.py` `audit_docx_quality` 交付检查）、`report.json`（冻结结构化数据与逐行证据）；默认不再生成 `.md`、`.pdf` 与 `.xlsx`。
 - **新批次**：保留 `output/<批次>/.state/` 整目录，其中有名单、冻结计划、进度、结果及 Skill 私有查询账本 `portrait-queries.sqlite3`。账本和连接配置及产品目录绑定；不匹配时禁止续查，之前的归档仍可离线使用。同一提交已交付时直接读原交付；单条查询若因超时或断连无法确认计费状态，会标记为 `billing_unknown` 并隔离保留，不阻断同批其余企业查询，且同一账本范围内不重发该条派单。可使用 `--publish-partial` 离线导出已确认结果，或使用 `--skip-uncertain --live` 跳过未知状态派单继续完成其余查询；不要换批次、换连接或删账本来绕过未知计费。
-- **旧批次**：原报表可打开、离线查看或从 `report.json` 重编；旧任务、快照与服务端账本不迁移，不继续补查。升级后用新批次开始新任务。文件损坏时可从已归档 JSON 用 `python scripts/render_report.py --help` 所示独立命令重渲染，不要重新取数恢复页面。
-- `--output`、`--report-output` 可指定本批次内的自定义路径，不覆盖已有其他交付。默认明确按版本归档，不能将报告写到 `/tmp`。
-- `seed_operating_brief.py` 仅用于离线复算 **2024-01 至 2025-12 的对公存款全正样本固定对照**：`python scripts/seed_operating_brief.py --input output/<批次>/deliveries/<版本>/report.json --output-dir output/<批次>/经营简报-v1 --positive-seeds`。需用户确认，且三条旧规则都满足拆分复核门槛才会导出。正常的新名单分析**不调用**该脚本，不继承其规则、行业或年份。
+- **旧批次**：原报表可打开、离线查看或从 `report.json` 重编；旧任务、快照与服务端账本不迁移，不继续补查。新建分析任务请直接使用新批次。文件损坏时可从已归档 JSON 用 `python scripts/render_report.py --help` 所示独立命令重渲染，不要重新取数恢复页面。
+- `--output`、`--report-output` 可指定本批次内的自定义路径，不覆盖已有其他交付。默认按快照目录归档，不能将报告写到 `/tmp`。
+- `seed_operating_brief.py` 仅用于离线复算 **2024-01 至 2025-12 的对公存款全正样本固定对照**：`python scripts/seed_operating_brief.py --input output/<批次>/deliveries/<快照>/report.json --output-dir output/<批次>/经营简报 --positive-seeds`。需用户确认，且三条固定对照规则都满足拆分复核门槛才会导出。正常的新名单分析**不调用**该脚本，不继承其规则、行业或年份。
 
 ## 源码仓库自测（不访问旷湖）
 
