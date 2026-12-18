@@ -36,6 +36,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from common import SkillError
 from portfolio_visuals import plan_visual
+from risk_time_split import render_risk_dual_track_html
 from report_model import (
     ReportView,
     UNKNOWN,
@@ -620,6 +621,8 @@ def _rows_table(
     if not rows:
         return ""
     shown = rows if limit is None else rows[:limit]
+    if not shown:
+        return ""
     has_column = any(row["column"] for row in shown)
     has_value = any(row["value"] is not None for row in shown)
     has_note = not concise and any(row["note"] for row in shown)
@@ -1374,6 +1377,12 @@ def _evidence_table(ctx: Mapping[str, Any], subject_id: str) -> str:
 
 def _subject_cards_html(ctx: Mapping[str, Any]) -> str:
     view = ctx["view"]
+    risk_dual_root = view.core.get("risk_dual_track")
+    risk_by_sid = {
+        plain_text(item.get("subject_id")): item
+        for item in ((risk_dual_root.get("enterprises") or ()) if isinstance(risk_dual_root, Mapping) else ())
+        if isinstance(item, Mapping) and plain_text(item.get("subject_id"))
+    }
     cards: list[str] = []
     for subject_id in ctx["subject_order"]:
         profile = ctx["profile_by_id"].get(subject_id, {})
@@ -1404,6 +1413,15 @@ def _subject_cards_html(ctx: Mapping[str, Any]) -> str:
         evidence_count = _count(profile.get("evidence_count"))
         if evidence_count is not None:
             details.append(("画像证据记录", f"{evidence_count} 条"))
+        risk_dual = risk_by_sid.get(subject_id) or (
+            profile.get("risk_dual_track") if isinstance(profile, Mapping) else None
+        )
+        risk_dual_html = ""
+        if isinstance(risk_dual, Mapping) and risk_dual.get("evaluated"):
+            tier_label = plain_text(risk_dual.get("tier_label"))
+            if tier_label:
+                details.append(("风险时效分层", tier_label))
+            risk_dual_html = render_risk_dual_track_html(risk_dual)
         kv = "".join(
             f"<div>{_e(label)}</div><div>{_e(value)}</div>" for label, value in details
         )
@@ -1433,7 +1451,7 @@ def _subject_cards_html(ctx: Mapping[str, Any]) -> str:
             f'<summary><span class="subject-name">{_e(name)}</span>'
             f'<span class="subject-meta">{_e(meta or "画像字段未提供")}</span></summary>'
             f'<div class="subject-body">{stub}<div class="kv">{kv}</div>'
-            f'{membership_html}<div class="subject-evidence"><h4>字段证据索引</h4>'
+            f'{risk_dual_html}{membership_html}<div class="subject-evidence"><h4>字段证据索引</h4>'
             f'{_evidence_table(ctx, subject_id)}</div></div></details>'
         )
     if not cards:
@@ -2013,8 +2031,8 @@ def _business_ledger_html(ctx: Mapping[str, Any], workbook_href: str | None) -> 
         excel = (f'完整原始记录、全部证据编号与邻居配对可在<a href="{_e(workbook_href)}">'
                  f'配套 Excel（{_e(file_name)}）</a>的「逐企业务」「业务相似对」工作表中复核。')
     else:
-        excel = ("完整原始记录、全部证据编号与邻居配对见配套 Excel 的"
-                 "「逐企业务」「业务相似对」工作表；本附录不重新取数。")
+        excel = ("完整原始记录、全部证据编号与全部相似配对已留存于同目录冻结结构化数据（report.json）中，"
+                 "核心汇总已同步收录于配套 Word 专报；本附录不重新取数。")
     empty_count = sum(
         1 for subject_id in subject_ids
         if _business_is_empty(profile_by_subject.get(subject_id))
@@ -2577,6 +2595,10 @@ def _article_markdown(ctx: Mapping[str, Any], story: Mapping[str, Any], workbook
     for block in story["intro"]:
         for paragraph in block["paragraphs"]:
             lines.extend([paragraph, ""])
+
+    from portfolio_article_html import render_cohort_data_insights_md
+    if ins_md := render_cohort_data_insights_md(story):
+        lines.extend([ins_md.rstrip(), ""])
 
     figure_number = table_number = 0
     cited = {}

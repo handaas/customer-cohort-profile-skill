@@ -79,6 +79,7 @@ SHEET_TOPICS = "专题事实"
 SHEET_BUSINESS = "逐企业务"
 SHEET_BUSINESS_EVIDENCE = "业务证据"
 SHEET_BUSINESS_PAIRS = "业务相似对"
+SHEET_RISK_DUAL = "风险时效分层"
 SHEET_EVIDENCE = "证据索引"
 SHEET_COVERAGE = "口径与覆盖"
 
@@ -663,6 +664,25 @@ BUSINESS_PAIR_COLUMNS = [
     {"key": "right_business_entry", "label": "右企业务", "kind": "url", "url_key": "_right_business_url", "width": 10},
 ]
 
+RISK_DUAL_COLUMNS = [
+    {"key": "subject_id", "label": "主体 ID", "kind": "subject_id", "width": 22},
+    {"key": "enterprise_name", "label": "企业", "kind": "subject", "width": 30},
+    {"key": "tier_label", "label": "风险时效分层", "kind": "text", "width": 28},
+    {"key": "evaluated_label", "label": "核查状态", "kind": "text", "width": 14},
+    {"key": "cutoff_date", "label": "时间切分点", "kind": "text", "width": 14},
+    {"key": "current_count", "label": "当前/近12月风险项数", "kind": "count", "width": 12},
+    {"key": "current_summary", "label": "当前存续 / 近12个月新增（优先核验）", "kind": "text", "width": 52},
+    {"key": "historical_count", "label": "历史已结风险项数", "kind": "count", "width": 12},
+    {"key": "historical_summary", "label": "历史已结 / 12个月前记录（背景参考）", "kind": "text", "width": 50},
+    {"key": "enf_current", "label": "近12月被执行", "kind": "count", "width": 12, "dash": True},
+    {"key": "enf_total", "label": "累计被执行", "kind": "count", "width": 12, "dash": True},
+    {"key": "anom_active", "label": "当前在列经营异常", "kind": "count", "width": 14, "dash": True},
+    {"key": "anom_removed", "label": "历史已移出经营异常", "kind": "count", "width": 14, "dash": True},
+    {"key": "verdict", "label": "时效分层研判结论", "kind": "text", "width": 44},
+    {"key": "action_hint", "label": "客群处置建议", "kind": "text", "width": 46},
+    {"key": "evidence_ids", "label": "风险证据", "kind": "evidence", "width": 24, "dash": True},
+]
+
 
 # --------------------------------------------------------------------------- #
 # Plan builder
@@ -739,6 +759,7 @@ class _Plan:
         self.member_rows = self._build_members()
         self.overlap_rows = self._build_overlap()
         self.topic_rows = self._build_topics()
+        self.risk_dual_rows = self._build_risk_dual_rows()
         self._row_maps()
 
     # -- identifiers ----------------------------------------------------- #
@@ -1555,6 +1576,51 @@ class _Plan:
             )
         return records
 
+    def _build_risk_dual_rows(self) -> list[dict[str, Any]]:
+        dual = self.core.get("risk_dual_track")
+        if not isinstance(dual, Mapping):
+            return []
+        enterprises = [item for item in as_list(dual.get("enterprises")) if isinstance(item, Mapping)]
+        if not enterprises:
+            return []
+        records: list[dict[str, Any]] = []
+        for item in enterprises:
+            sid = plain_text(item.get("subject_id"))
+            dims = item.get("dimensions") if isinstance(item.get("dimensions"), Mapping) else {}
+            enf = dims.get("enforcement") if isinstance(dims.get("enforcement"), Mapping) else {}
+            anom = dims.get("anomalies") if isinstance(dims.get("anomalies"), Mapping) else {}
+            cur_items = [x for x in as_list(item.get("current_items")) if isinstance(x, Mapping)]
+            hist_items = [x for x in as_list(item.get("historical_items")) if isinstance(x, Mapping)]
+            cur_text = (
+                "；".join(plain_text(x.get("label") or x.get("category")) for x in cur_items if x)
+                or ("当前及近12个月未检出新增实质风险" if item.get("evaluated") else "未核查")
+            )
+            hist_text = (
+                "；".join(plain_text(x.get("label") or x.get("category")) for x in hist_items if x)
+                or ("未检出12个月前历史风险记录" if item.get("evaluated") else "未核查")
+            )
+            records.append(
+                {
+                    "subject_id": sid,
+                    "enterprise_name": plain_text(item.get("enterprise_name")) or _subject_name(self.view, sid),
+                    "tier_label": plain_text(item.get("tier_label")),
+                    "evaluated_label": "已核查" if item.get("evaluated") else "未核查/异常",
+                    "cutoff_date": plain_text(item.get("cutoff_date") or dual.get("cutoff_date")),
+                    "current_count": count_value(item.get("current_count")) if item.get("evaluated") else None,
+                    "current_summary": cur_text,
+                    "historical_count": count_value(item.get("historical_count")) if item.get("evaluated") else None,
+                    "historical_summary": hist_text,
+                    "enf_current": count_value(enf.get("current")) if enf else None,
+                    "enf_total": count_value(enf.get("total")) if enf else None,
+                    "anom_active": count_value(anom.get("active_in_list")) if anom else None,
+                    "anom_removed": count_value(anom.get("removed")) if anom else None,
+                    "verdict": plain_text(item.get("verdict")),
+                    "action_hint": plain_text(item.get("action_hint")),
+                    "evidence_ids": unique_texts(item.get("evidence_ids")),
+                }
+            )
+        return records
+
     # -- row maps / links ------------------------------------------------ #
 
     def _row_maps(self) -> None:
@@ -1925,7 +1991,7 @@ def write_portfolio_workbook(view: Any, path: Path) -> None:
             {
                 "title": f"{view.title} · 明细工作簿",
                 "subject": view.title,
-                "author": "HandaaS 存量客户群体画像 Skill",
+                "author": "HandaaS 存量客户群体画像研究",
                 "company": "HandaaS",
                 "comments": "Generated from one frozen portfolio report; no sample enterprises.",
             }
@@ -2158,6 +2224,36 @@ def write_portfolio_workbook(view: Any, path: Path) -> None:
                         if plan.business_pair_rows
                         else "本批无正向重叠配对；空表不是「企业都互不相似」"
                     ),
+                }
+            )
+
+        if plan.risk_dual_rows:
+            rd_meta = plan.core.get("risk_dual_track") if isinstance(plan.core.get("risk_dual_track"), Mapping) else {}
+            rd_cut = plain_text(rd_meta.get("cutoff_date"))
+            rd_eval = count_value(rd_meta.get("evaluated_subjects")) or 0
+            rd_note = (
+                f"一企一行，按时间切分点 {rd_cut} 严格拆分「当前存续/近12个月新增」与「12个月前/已移出历史记录」；"
+                f"有效核查 {rd_eval} 家，未核查主体不计入清洁分母。按风险紧迫度排序（优先介入 → 一般观察 → 仅存历史 → 全周期清洁）。"
+            )
+            _write_table(
+                workbook,
+                SHEET_RISK_DUAL,
+                "风险时效分层 · 逐企当前存续 vs 历史已结双轨台账",
+                rd_note,
+                RISK_DUAL_COLUMNS,
+                plan.risk_dual_rows,
+                formats,
+                tab_color="#b91c1c",
+                profile_cells=plan.profile_cells,
+                evidence_cells=plan.evidence_cells,
+                footer="存量客群风险时效分层",
+            )
+            written.append(
+                {
+                    "sheet": SHEET_RISK_DUAL,
+                    "content": "一企一行：四层风险时效分层、当前存续/近12月新增明细、历史已结明细与处置建议",
+                    "rows": len(plan.risk_dual_rows),
+                    "note": "隔离当前恶化回款预警与历史已结记录；未核查不按清洁计",
                 }
             )
 

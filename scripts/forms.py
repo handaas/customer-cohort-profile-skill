@@ -20,8 +20,13 @@ BUSINESS_ERROR = '请写您公司提供的具体产品或服务，例如“生�
 
 
 def default_limits(n):
-    return dict(max_targets=max(n, 1), max_calls=max(n * 7, 12),
-                max_page_size=10, max_pages_per_view=1, max_child_keys=3)
+    count = max(n, 1)
+    # Use full 50-row page capacity (auto-capped by each route's default/max) at zero extra call cost,
+    # and allow 2-page depth on small/medium cohorts (<=50 enterprises) while capping large cohorts at 1 page
+    # to prevent unintended API call explosions.
+    pages = 2 if count <= 50 else 1
+    return dict(max_targets=count, max_calls=max(count * 7, 12),
+                max_page_size=50, max_pages_per_view=pages, max_child_keys=3)
 
 
 def default_period():

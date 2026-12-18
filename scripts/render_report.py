@@ -400,6 +400,8 @@ def _table_html(
     total = len(rows)
     if limit is not None:
         rows = rows[:limit]
+    if not rows:
+        return f'<p class="empty-line">{_e(empty_text)}</p>' if empty_text else ""
     columns = _visible_columns(rows, columns)
     shown_evidence = shown_evidence if shown_evidence is not None else set(view.evidence_by_id)
     shown_subjects = shown_subjects if shown_subjects is not None else set(view.profile_by_subject)
@@ -524,6 +526,8 @@ def _chart_fallback_table(
     table_id: str,
     caption: str,
 ) -> str:
+    if not rows or not columns:
+        return ""
     head = "".join(f"<th>{_e(column.get('label', ''))}</th>" for column in columns)
     body = []
     for record in rows:
@@ -3156,6 +3160,55 @@ def _build_overview_html(
         raise SkillError(str(exc)) from None
 
 
+def _risk_dual_chapter(view: ReportView) -> tuple[str, str, str, str] | None:
+    dual = view.core.get("risk_dual_track")
+    if not isinstance(dual, Mapping) or not dual.get("evaluated_subjects"):
+        return None
+    cut = plain_text(dual.get("cutoff_date"))
+    k = dual.get("evaluated_subjects") or 0
+    tiers = [t for t in (dual.get("tiers") or ()) if isinstance(t, Mapping)]
+    enterprises = [r for r in (dual.get("enterprises") or ()) if isinstance(r, Mapping) and r.get("evaluated")]
+    if not tiers or not enterprises:
+        return None
+    tier_rows = "".join(
+        "<tr>"
+        f"<td>{_e(t.get('tier_label'))}</td>"
+        f'<td class="num">{_e(t.get("count"))} 家（{_e(t.get("share_pct"))}%）</td>'
+        f"<td>{_e(t.get('criteria'))}</td>"
+        f"<td>{_e('、'.join(t.get('representatives') or ()) or '—')}</td>"
+        f"<td>{_e(t.get('action_hint'))}</td>"
+        "</tr>"
+        for t in tiers
+    )
+    ent_rows = "".join(
+        "<tr>"
+        f"<td>{_e(r.get('enterprise_name'))}</td>"
+        f"<td>{_e(r.get('tier_label'))}</td>"
+        f"<td>{_e('；'.join(plain_text(x.get('label') or x.get('category')) for x in (r.get('current_items') or ())[:4]) or '当前及近12个月未检出新增实质风险')}</td>"
+        f"<td>{_e('；'.join(plain_text(x.get('label') or x.get('category')) for x in (r.get('historical_items') or ())[:4]) or '未检出12个月前历史风险记录')}</td>"
+        f"<td>{_e(r.get('action_hint'))}</td>"
+        "</tr>"
+        for r in enterprises[:120]
+    )
+    body = (
+        f'<p class="lead">按时间切分点 {_e(cut)} 对有效核查的 {_e(k)} 家存量客户做“当前存续/近12个月新增”与“12个月前/已移出历史”双轨分层。</p>'
+        '<div class="table-wrap"><table><thead><tr>'
+        '<th>风险时效分层</th><th>企业数与占比</th><th>判定口径</th><th>代表企业</th><th>处置建议</th>'
+        f'</tr></thead><tbody>{tier_rows}</tbody></table></div>'
+        '<div class="table-wrap" style="margin-top:12px;"><table><thead><tr>'
+        '<th>企业名称</th><th>风险时效分层</th><th>当前存续 / 近12个月新增</th><th>历史已结 / 12个月前记录</th><th>处置建议</th>'
+        f'</tr></thead><tbody>{ent_rows}</tbody></table></div>'
+    )
+    return ("risk-dual-track", "存量客群合规与风险时效分层", f"有效核查 {k} 家 · 切分点 {cut}", body)
+
+
+def _apply_print_parity(document: str) -> str:
+    """Inject V3 @media print CSS + beforeprint JS from report_layout_flow."""
+    from report_layout_flow import ensure_html_print_parity
+
+    return ensure_html_print_parity(document)
+
+
 def build_html(
     view: ReportView,
     *,
@@ -3171,7 +3224,7 @@ def build_html(
             raise SkillError(
                 "缺少本地编辑版渲染模块 scripts/portfolio_render.py；不能生成新版报告。"
             ) from exc
-        return build_portfolio_html(
+        return _apply_print_parity(build_portfolio_html(
             view,
             with_workbook=with_workbook,
             with_pdf=with_pdf,
@@ -3181,30 +3234,30 @@ def build_html(
             load_vendor=_load_vendor,
             anchor_script=_anchor_script(),
             vendor_path=VENDOR_PATH,
-        )
+        ))
     overview_questions = view.overview_questions
     if overview_questions is not None:
-        return _build_overview_html(
+        return _apply_print_parity(_build_overview_html(
             view,
             overview_questions,
             with_workbook=with_workbook,
             with_pdf=with_pdf,
             workbook_href=workbook_href,
-        )
+        ))
     if view.has_portrait_panels:
-        return _build_visual_html(
+        return _apply_print_parity(_build_visual_html(
             view,
             with_workbook=with_workbook,
             with_pdf=with_pdf,
             workbook_href=workbook_href,
-        )
+        ))
     if view.has_base_portrait:
-        return _build_basic_html(
+        return _apply_print_parity(_build_basic_html(
             view,
             with_workbook=with_workbook,
             with_pdf=with_pdf,
             workbook_href=workbook_href,
-        )
+        ))
     counter = _TableCounter()
     evidence_display = _collect_evidence_ids(view)
     shown_evidence = set(evidence_display)
@@ -3221,6 +3274,7 @@ def build_html(
         _distributions_chapter(view, counter),
         _crosses_chapter(view, counter),
         _topic_chapter(view, counter, shown_evidence=shown_evidence, shown_subjects=shown_subjects),
+        _risk_dual_chapter(view),
         _insights_chapter(view, shown_evidence),
         _models_chapter(view, counter),
         _recommendations_chapter(view),
@@ -3348,7 +3402,7 @@ def build_html(
     except ImportError as exc:  # pragma: no cover
         raise SkillError("缺少本地静态图表模块 scripts/static_charts.py；不能生成图表 HTML。") from exc
     try:
-        return embed_static_charts(doc, VENDOR_PATH)
+        return _apply_print_parity(embed_static_charts(doc, VENDOR_PATH))
     except RuntimeError as exc:
         raise SkillError(str(exc)) from None
 
@@ -3386,6 +3440,8 @@ def _md_table(
     total = len(rows)
     if limit is not None:
         rows = rows[:limit]
+    if not rows:
+        return ""
     columns = _visible_columns(rows, columns)
     ordinal = counter.next()
     lines = [f"**表 {ordinal}：{caption}**", "", _md_row([column.get("label", "") for column in columns])]
@@ -4081,6 +4137,29 @@ def render_markdown(
                 )
             )
 
+    dual = view.core.get("risk_dual_track")
+    if isinstance(dual, Mapping) and dual.get("evaluated_subjects"):
+        chapter_number += 1
+        cut = plain_text(dual.get("cutoff_date"))
+        k = dual.get("evaluated_subjects") or 0
+        lines.extend([
+            f"## {chapter_number}. 存量客群合规与风险时效分层",
+            "",
+            f"有效核查 {k} 家企业，时间切分点 `{cut}`（当前存续/近12个月新增 vs 12个月前/已移出历史记录）。",
+            "",
+            "| 风险时效分层 | 企业数与占比 | 判定口径 | 代表企业 | 处置建议 |",
+            "| --- | --- | --- | --- | --- |",
+        ])
+        for tier in dual.get("tiers") or ():
+            if not isinstance(tier, Mapping):
+                continue
+            reps = "、".join(tier.get("representatives") or ()) or "—"
+            lines.append(
+                f"| {tier.get('tier_label')} | {tier.get('count')} 家（{tier.get('share_pct')}%） "
+                f"| {tier.get('criteria')} | {reps} | {tier.get('action_hint')} |"
+            )
+        lines.append("")
+
     if view.distributions:
         chapter_number += 1
         lines.append(f"## {chapter_number}. 基础画像分布")
@@ -4493,6 +4572,7 @@ def publish(
     md_path: Any = None,
     xlsx_path: Any = None,
     pdf_path: Any = None,
+    docx_path: Any = None,
 ) -> dict[str, str | None]:
     """Generate only the requested formats from one frozen report.
 
@@ -4503,12 +4583,13 @@ def publish(
         raise SkillError("报告必须是冻结报告 JSON 对象；未生成任何文件。")
     targets = {
         "html": _target_path(html_path, ".html", "HTML"),
+        "docx": _target_path(docx_path, ".docx", "Word"),
         "markdown": _target_path(md_path, ".md", "Markdown"),
         "xlsx": _target_path(xlsx_path, ".xlsx", "Excel"),
         "pdf": _target_path(pdf_path, ".pdf", "PDF"),
     }
     if not any(targets.values()):
-        raise SkillError("未指定任何输出格式；至少提供 html_path、md_path、xlsx_path 或 pdf_path。")
+        raise SkillError("未指定任何输出格式；至少提供 html_path、docx_path、md_path、xlsx_path 或 pdf_path。")
 
     try:
         view = ReportView(report)
@@ -4528,10 +4609,10 @@ def publish(
         markdown_workbook_href = quote(targets["xlsx"].name)
     generated: dict[str, str | None] = {key: None for key in targets}
 
-    # Build the HTML once when either HTML or PDF is requested, so both use the
-    # exact same static SVG and option specs.
+    # Build the HTML once when HTML, DOCX, or PDF is requested, so every visual
+    # deliverable shares the exact same static ECharts SVGs and option specs.
     html_document = None
-    if targets["html"] or targets["pdf"]:
+    if targets["html"] or targets["docx"] or targets["pdf"]:
         html_document = build_html(
             view,
             with_workbook=with_workbook,
@@ -4558,6 +4639,12 @@ def publish(
         assert html_document is not None
         _write_text_atomic(targets["html"], html_document)
         generated["html"] = str(targets["html"])
+
+    if targets["docx"]:
+        from portfolio_docx import build_cohort_docx
+
+        build_cohort_docx(report, targets["docx"], html_document=html_document)
+        generated["docx"] = str(targets["docx"])
 
     if targets["pdf"]:
         assert html_document is not None
@@ -4587,24 +4674,24 @@ def _cli_out_dir(value: str) -> Path:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="由一份冻结的存量客户群体画像报告生成 HTML / Markdown / Excel / 可选 PDF。",
+        description="由一份冻结的存量客户群体画像报告生成 V3 默认交付物（HTML 看板 + Word 专报 .docx），也支持按需显式指定单格式。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "示例：\n"
             "  python scripts/render_report.py report.json --out-dir output/run-01\n"
-            "  python scripts/render_report.py report.json --markdown-only --out-dir output/run-01\n"
             "  python scripts/render_report.py report.json --html output/run-01/report.html "
-            "--pdf output/run-01/report.pdf\n"
+            "--docx output/run-01/report.docx\n"
             "所有产物只能写入本 Skill 的 output/ 目录；--markdown-only 不启动 Node。"
         ),
     )
     parser.add_argument("report", nargs="?", help="冻结报告 JSON 路径；也可用 --input 或 stdin")
     parser.add_argument("--input", dest="input_path", help="冻结报告 JSON 路径（与 positional 二选一）")
-    parser.add_argument("--html", dest="html_path", help="HTML 输出路径")
-    parser.add_argument("--markdown", "--md", dest="md_path", help="Markdown 输出路径")
-    parser.add_argument("--xlsx", "--excel", dest="xlsx_path", help="Excel 输出路径")
-    parser.add_argument("--pdf", dest="pdf_path", help="PDF 输出路径（需要本机 Playwright Chromium 或 Chrome/Chromium）")
-    parser.add_argument("--out-dir", help="批次输出目录；未显式指定的 HTML/Markdown/Excel 会写入这里")
+    parser.add_argument("--html", dest="html_path", help="HTML 看板输出路径")
+    parser.add_argument("--docx", "--word", dest="docx_path", help="Word 专报输出路径（.docx）")
+    parser.add_argument("--markdown", "--md", dest="md_path", help="Markdown 输出路径（兼容模式，默认不生成）")
+    parser.add_argument("--xlsx", "--excel", dest="xlsx_path", help="Excel 输出路径（兼容模式，默认不生成）")
+    parser.add_argument("--pdf", dest="pdf_path", help="PDF 输出路径（兼容模式，默认不生成）")
+    parser.add_argument("--out-dir", help="批次输出目录；默认写入 HTML 看板与 Word 专报 (.docx)")
     parser.add_argument(
         "--markdown-only",
         action="store_true",
@@ -4617,8 +4704,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     input_path = args.input_path or args.report
     if not input_path:
         parser.error("需要报告 JSON 路径；传 '-' 从 stdin 读取。")
-    if args.markdown_only and any((args.html_path, args.xlsx_path, args.pdf_path)):
-        parser.error("--markdown-only 不能与 --html / --xlsx / --pdf 同时使用。")
+    if args.markdown_only and any((args.html_path, args.docx_path, args.xlsx_path, args.pdf_path)):
+        parser.error("--markdown-only 不能与 --html / --docx / --xlsx / --pdf 同时使用。")
 
     try:
         out_dir = _cli_out_dir(args.out_dir) if args.out_dir else None
@@ -4630,6 +4717,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         stem = re.sub(r"[^0-9A-Za-z_.\-\u4e00-\u9fff]+", "-", Path(input_path).stem).strip("-") or stem
 
     html_path = _cli_path(args.html_path) if args.html_path else None
+    docx_path = _cli_path(args.docx_path) if args.docx_path else None
     md_path = _cli_path(args.md_path) if args.md_path else None
     xlsx_path = _cli_path(args.xlsx_path) if args.xlsx_path else None
     pdf_path = _cli_path(args.pdf_path) if args.pdf_path else None
@@ -4641,9 +4729,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error("--markdown-only 需要 --markdown 路径或 --out-dir。")
     elif out_dir:
         html_path = html_path or out_dir / f"{stem}.html"
-        md_path = md_path or out_dir / f"{stem}.md"
-        xlsx_path = xlsx_path or out_dir / f"{stem}.xlsx"
-    elif not any((html_path, md_path, xlsx_path, pdf_path)):
+        docx_path = docx_path or out_dir / f"{stem}.docx"
+    elif not any((html_path, docx_path, md_path, xlsx_path, pdf_path)):
         parser.error("未指定输出；请提供 --out-dir 或至少一个格式路径。")
 
     try:
@@ -4657,6 +4744,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         generated = publish(
             report,
             html_path=html_path,
+            docx_path=docx_path,
             md_path=md_path,
             xlsx_path=xlsx_path,
             pdf_path=pdf_path,

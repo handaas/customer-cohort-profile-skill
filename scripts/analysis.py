@@ -5679,4 +5679,25 @@ def build_report(
     report = _assemble_report(ctx)
     if overview:
         write_overview(report, **purpose)
+    else:
+        try:
+            from portfolio_risk_dual import build_risk_dual_from_records
+        except ImportError:
+            build_risk_dual_from_records = None
+        if build_risk_dual_from_records is not None:
+            core = report.get("core_analysis") or {}
+            risk_dual = build_risk_dual_from_records(
+                core.get("profiles") or (),
+                core.get("evidence") or (),
+                core.get("coverage") or (),
+                as_of=(report.get("subject") or {}).get("as_of") or "",
+                period=meta.get("period") if isinstance(meta, Mapping) else None,
+            )
+            if risk_dual:
+                core["risk_dual_track"] = risk_dual
+                by_sid = {row["subject_id"]: row for row in risk_dual.get("enterprises") or ()}
+                for profile in core.get("profiles") or ():
+                    sid = profile.get("subject_id")
+                    if sid in by_sid:
+                        profile["risk_dual_track"] = by_sid[sid]
     return refresh_quality(report)

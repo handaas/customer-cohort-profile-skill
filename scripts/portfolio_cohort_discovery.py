@@ -550,14 +550,14 @@ def _target_archetypes_panel(ctx, matrix: dict, similarity: dict, core_dirs: lis
         finding = (
             f'按“实证经营角色 × 核心业务方向”将 {ctx.N} 家客户互斥归并为 {len(non_empty_specs)} 类目标客群层级'
             f'（各层级企业数之和严格等于 {ctx.N} 家）：其中核心实体制造 {len(core_mfg)} 家、'
-            f'同赛道商贸与技术协同 {len(vertical_comp)} 家，两类核心及协同目标客群合计 {primary_count} 家（占 {primary_pct:.1f}%）；'
-            f'其余为跨界长尾 {len(cross_tail)} 家与外围/待清洗噪声 {len(peripheral_noise)} 家。'
+            f'同类产品贸易与技术服务企业 {len(vertical_comp)} 家，两类核心及协同目标客群合计 {primary_count} 家（占 {primary_pct:.1f}%）；'
+            f'其余为跨界长尾 {len(cross_tail)} 家与外围非核心长尾 {len(peripheral_noise)} 家。'
         )
     else:
         finding = (
             f'按“实证经营角色 × 核心业务方向”将 {ctx.N} 家客户互斥归并为 {len(non_empty_specs)} 类目标客群层级'
             f'（各层级企业数之和严格等于 {ctx.N} 家）：其中主赛道垂直核心客群 {len(vertical_comp)} 家（占 {primary_pct:.1f}%）；'
-            f'其余为跨界长尾 {len(cross_tail)} 家与外围/待清洗噪声 {len(peripheral_noise)} 家。'
+            f'其余为跨界长尾 {len(cross_tail)} 家与外围非核心长尾 {len(peripheral_noise)} 家。'
         )
     result = panel(
         'cohort-target-archetypes',

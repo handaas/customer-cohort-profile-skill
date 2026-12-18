@@ -56,6 +56,13 @@ def _bars(rows):
             '#c98223' if '待清洗' in name else '#5c7fa3'
             for name, _ in shown
         ]
+    elif any('当前高危' in name or '近12月一般涉诉' in name or '全周期低风险清洁' in name for name, _ in shown):
+        spec['bar_colors'] = [
+            '#c92a2a' if '当前高危' in name else
+            '#d97706' if '近12月一般涉诉' in name else
+            '#64748b' if '历史已结' in name else '#0f766e'
+            for name, _ in shown
+        ]
     return spec
 
 

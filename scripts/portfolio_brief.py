@@ -166,7 +166,7 @@ def build_brief(ctx, similarity, chapters):
     elif _panel(chapters, 'board-tracks'):
         drivers_card = dict(
             key='drivers', title='主要区分维度',
-            finding='名单在多板块特征上高度同质，未做特征区分度排序；可用的差异见业务赛道。',
+            finding='名单内企业在多项特征上较为接近，因此未对这些特征排序。企业之间的差异主要见于具体业务。',
             ref='board-tracks',
         )
 
@@ -192,7 +192,17 @@ def build_brief(ctx, similarity, chapters):
         tone='boundary',
     )
 
-    # Conclusions-first pyramid: core business answers first, coverage & limitations last
+    risk_dual_panel = _panel(chapters, 'compliance-risk-dual-overview')
+    risk_dual_card = None
+    if risk_dual_panel and risk_dual_panel.get('finding'):
+        risk_dual_card = dict(
+            key='risk_dual',
+            title='存量客群风险时效分层预警',
+            finding=risk_dual_panel['finding'],
+            ref='compliance-risk-dual-overview',
+        )
+
+    # Conclusions-first pyramid: core business answers first, risk dual-track & coverage last
     conclusions = [
         card for card in (
             cohorts_card,
@@ -201,6 +211,7 @@ def build_brief(ctx, similarity, chapters):
             size_card,
             business_card,
             drivers_card,
+            risk_dual_card,
             quality_card,
             limits_card,
         ) if card
@@ -239,6 +250,24 @@ def build_brief(ctx, similarity, chapters):
                     refs=['cohort-target-archetypes'],
                     tier='tail',
                 ))
+            elif '核心制造' in title or '核心细分客群' in title:
+                is_other = '其他配套' in title or '三梯队' in title
+                recommendations.append(dict(
+                    title=(
+                        f'{title}：按实证业务关键词二次分流与配套筛选'
+                        if is_other else
+                        f'{title}：按细分赛道定制标杆案例与筛客口径'
+                    ),
+                    basis=basis,
+                    action=row[4],
+                    verify=(
+                        '主营业务关键词与核心赛道工艺协同度，避免非核心配套混淆主客群口径。'
+                        if is_other else
+                        '该细分赛道核心工艺参数、关键设备配套环节与高新/专利研发门槛。'
+                    ),
+                    refs=['cohort-target-archetypes', 'cohort-consensus-traits'],
+                    tier='companion' if is_other else 'core',
+                ))
             elif '待清洗/外围噪声' in title:
                 recommendations.append(dict(
                     title=f'{title}：先清洗外围物流与缺线索名单再建模型',
@@ -247,6 +276,15 @@ def build_brief(ctx, similarity, chapters):
                     verify='是否确为合作物流承运方、关联保障主体或需补抓主营词的遗漏客户。',
                     refs=['cohort-target-archetypes', 'board-coverage-overview'],
                     tier='noise',
+                ))
+            elif len(row) >= 5 and row[4]:
+                recommendations.append(dict(
+                    title=f'{title}：按实证特征分层制定筛客与拓展动作',
+                    basis=basis,
+                    action=row[4],
+                    verify='核验目标主体实际业务角色、核心资质与主赛道匹配度。',
+                    refs=['cohort-target-archetypes', 'cohort-consensus-traits'],
+                    tier='core',
                 ))
     elif segment_panel.get('proof_table'):
         for row in segment_panel['proof_table']['rows']:
@@ -293,6 +331,38 @@ def build_brief(ctx, similarity, chapters):
                 tier='core',
             ))
 
+    if risk_dual_panel and isinstance(risk_dual_panel.get('risk_dual_summary'), dict):
+        rd_summary = risk_dual_panel['risk_dual_summary']
+        rd_tiers = {t['tier_code']: t for t in (rd_summary.get('tiers') or []) if isinstance(t, dict)}
+        high_tier = rd_tiers.get('current_high') or {}
+        hist_tier = rd_tiers.get('historical_only') or {}
+        high_cnt = int(high_tier.get('count') or 0)
+        hist_cnt = int(hist_tier.get('count') or 0)
+        eval_cnt = int(rd_summary.get('evaluated_subjects') or 0)
+        if high_cnt > 0:
+            reps = '、'.join((high_tier.get('representatives') or [])[:3])
+            recommendations.append(dict(
+                title='当前高危/恶化回款预警客群：优先启动资信复核与账期管控',
+                basis=(
+                    f'已核查 {eval_cnt} 家中，{high_cnt} 家存在失信、限高、当前经营异常或近12个月新增被执行'
+                    + (f'（如 {reps}）' if reps else '')
+                    + (f'；另有 {hist_cnt} 家近12个月清洁、仅存历史已结记录，需严格区分处理。' if hist_cnt else '。')
+                ),
+                action='对高危预警主体优先排查应收回款与执行标的，对仅存历史已结记录的客户保持正常跟进不误伤。',
+                verify='涉案原被告角色、执行标的金额占比及最新履行/和解进展。',
+                refs=['compliance-risk-dual-overview', 'compliance-risk-dual-enterprises'],
+                tier='risk',
+            ))
+        elif hist_cnt > 0:
+            recommendations.append(dict(
+                title='风险时效隔离：当前无实质恶化红线，勿因历史已结记录误伤客群',
+                basis=f'已核查 {eval_cnt} 家中，当前高危预警 0 家，{hist_cnt} 家仅存12个月前或已移出历史记录。',
+                action='按常规合作策略推进，历史已结涉诉或已移出异常仅作合规留档参考。',
+                verify='历史案件是否确已履行完毕或移出异常名录。',
+                refs=['compliance-risk-dual-overview'],
+                tier='coverage',
+            ))
+
     if unarchived:
         recommendations.append(dict(
             title='补齐未归档板块后再判断组织、品牌与项目能力',
@@ -303,4 +373,4 @@ def build_brief(ctx, similarity, chapters):
             tier='coverage',
         ))
 
-    return dict(conclusions=conclusions, recommendations=recommendations[:5])
+    return dict(conclusions=conclusions, recommendations=recommendations[:6])

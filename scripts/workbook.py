@@ -28,6 +28,7 @@ except ImportError:  # pragma: no cover - exercised only on incomplete installs
 
 from common import SkillError
 from report_model import (
+    scrub_public_copy,
     BASE_PORTRAIT_TITLES,
     MISSING,
     NA,
@@ -347,7 +348,7 @@ class _Formats:
 
 
 def _write_text(sheet: Any, row: int, col: int, value: Any, formats: _Formats, *, fmt: Any = None) -> None:
-    text = _clean(value)
+    text = scrub_public_copy(_clean(value))
     if not text:
         target = fmt or formats.unknown
         sheet.write_string(row, col, UNKNOWN, target)
@@ -1762,7 +1763,7 @@ def write_workbook(view: ReportView, path: Path) -> None:
             {
                 "title": workbook_title,
                 "subject": "存量客户基础画像" if basic else "存量客户群体画像",
-                "author": "HandaaS 存量客户群体画像 Skill",
+                "author": "HandaaS 存量客户群体画像研究",
                 "company": "HandaaS",
                 "comments": "Generated from one frozen cohort report; no sample enterprises.",
             }

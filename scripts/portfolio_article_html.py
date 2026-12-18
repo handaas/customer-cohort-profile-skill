@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from html import escape as e
+from collections.abc import Callable, Mapping
+from html import escape
 from typing import Any
 
 from report_model import CONCLUSION_HIGHLIGHT_CSS, highlight_conclusion_html, scrub_public_copy
@@ -21,12 +21,16 @@ _NUMBER_PHRASE = re.compile(
 )
 
 
+def e(text: str) -> str:
+    return escape(scrub_public_copy(text))
+
+
 def _inline(text: str, *, highlight: bool = True) -> str:
     """Escape text, typeset simple subscripts, and apply semantic highlights."""
     def sub(match: re.Match[str]) -> str:
         return f"<sub>{match.group(1) or match.group(2)}</sub>"
 
-    rendered = _SUBSCRIPT.sub(sub, e(scrub_public_copy(text)))
+    rendered = _SUBSCRIPT.sub(sub, e(text))
     return highlight_conclusion_html(rendered) if highlight else rendered
 
 
@@ -67,27 +71,68 @@ def _cover(title: str, story: dict[str, Any], workbook_href: str | None) -> str:
         f"<div><dt>{e(label)}</dt><dd>{e(value)}</dd></div>"
         for label, value in (story.get("cover_facts") or ())
     )
+    sections = story.get("sections") or ()
+    risk_section = next((section for section in sections if section.get("key") == "compliance-risk-dual"), {})
+    risk_summary = next(
+        (block["risk_dual_summary"] for block in risk_section.get("subsections", ())
+         if block.get("risk_dual_summary")), {}
+    )
+    scene = "business"
+    kicker = "客户群体研究"
+    heading = "名单中的主要发现"
     takeaway = story.get("cover_takeaway") or ""
+    if risk_summary.get("evaluated_subjects"):
+        scene = "risk"
+        kicker = "存量客户风险复核"
+        heading = "本次核查"
+        takeaway = f"已核查 {risk_summary['evaluated_subjects']} 家企业。"
+        labels = {
+            "current_high": "当前高风险",
+            "current_watch": "近期需关注",
+            "historical_only": "仅有历史记录",
+            "all_clean": "未发现相关风险记录",
+        }
+        results = [
+            f"{labels[item['tier_code']]} {item['count']} 家"
+            for item in risk_summary.get("tiers", ())
+            if item.get("count", 0) and item.get("tier_code") in labels
+        ]
+        if results:
+            takeaway += "，".join(results) + "。"
+        if cutoff := risk_summary.get("cutoff_date"):
+            takeaway += f"以 {cutoff} 为近 12 个月的起点。"
+    keys = {section["key"] for section in sections}
+    links = [
+        ("compliance-risk-dual", "查看近期与历史风险"),
+        ("business-similarity", "查看业务相似企业"),
+    ] if scene == "risk" else [
+        ("cohort-discovery", "查看客户分组"),
+        ("business-similarity", "查看业务相似企业"),
+    ]
+    cover_nav = "".join(
+        f'<a href="#article-{key}">{label}</a>' for key, label in links if key in keys
+    )
     takeaway_html = (
         '<div class="article-cover-takeaway">'
-        '<p class="article-takeaway-kicker">核心洞察摘要 · KEY TAKEAWAY</p>'
+        f'<p class="article-takeaway-kicker">{heading}</p>'
         f'<p class="article-takeaway-body">{_inline(takeaway)}</p></div>'
         if takeaway else ""
     )
     file_link = (
-        f'<p class="article-cover-links">配套明细：<a href="{e(workbook_href)}">'
-        '企业名单、客群归属与逐行证据（Excel 工作簿）</a></p>' if workbook_href else ""
+        f'<p class="article-cover-links"><a href="{e(workbook_href)}">'
+        '下载企业名单及数据明细（Excel）</a></p>' if workbook_href else ""
     )
     return (
-        '<section class="article-cover" aria-labelledby="article-title">'
+        f'<section class="article-cover" data-cohort-focus="{scene}" aria-labelledby="article-title">'
         '<div class="article-cover-hero">'
-        '<p class="article-cover-kicker">客户研究 · CUSTOMER RESEARCH</p>'
+        f'<p class="article-cover-kicker">{kicker}</p>'
         '<div class="article-cover-head">'
         f'<h1 class="article-cover-title" id="article-title">{e(title)}</h1>'
         f'<p class="article-cover-subtitle">{e(story.get("subtitle") or "")}</p></div>'
         '</div>'
         f'<div class="article-cover-meta">{takeaway_html}<dl class="article-facts">{facts}</dl>'
-        f'{file_link}</div></section>'
+        + (f'<nav class="article-cover-nav" aria-label="重点章节">{cover_nav}</nav>' if cover_nav else "")
+        + f'{file_link}</div></section>'
     )
 
 
@@ -191,9 +236,53 @@ def _cell(value: Any) -> str:
     return f"<td{cls}>{_NUMBER_PHRASE.sub(keep, e(raw))}</td>"
 
 
+def _risk_tier_cards(summary: Mapping[str, Any]) -> str:
+    tiers = summary.get("tiers") or ()
+    if not tiers:
+        return ""
+    cut = e(str(summary.get("cutoff_date") or ""))
+    evaluated = summary.get("evaluated_subjects") or 0
+    palette = {
+        "current_high": ("#fef2f2", "#fecaca", "#b91c1c"),
+        "current_watch": ("#fffbeb", "#fde68a", "#b45309"),
+        "historical_only": ("#f8fafc", "#cbd5e1", "#334155"),
+        "all_clean": ("#f0fdfa", "#99f6e4", "#0f766e"),
+    }
+    cards = []
+    for item in tiers:
+        if not isinstance(item, Mapping):
+            continue
+        code = str(item.get("tier_code") or "all_clean")
+        bg, border, fg = palette.get(code, ("#f8fafc", "#cbd5e1", "#334155"))
+        label = e(str(item.get("tier_label") or ""))
+        cnt = int(item.get("count") or 0)
+        share = float(item.get("share_pct") or 0.0)
+        reps = item.get("representatives") or ()
+        rep_html = (
+            f'<p class="article-risk-rep">例如 <strong>{e("、".join(reps))}</strong></p>' if reps else ""
+        )
+        cards.append(
+            f'<div class="article-risk-card" style="background:{bg};border:1px solid {border};border-top:3px solid {fg};">'
+            f'<p class="article-risk-label" style="color:{fg};">{label}</p>'
+            f'<p class="article-risk-val" style="color:{fg};">{cnt} 家 <span>({share:.1f}%)</span></p>'
+            f'<p class="article-risk-desc">{_inline(str(item.get("criteria") or ""))}</p>'
+            f'{rep_html}</div>'
+        )
+    if not cards:
+        return ""
+    return (
+        '<div class="article-risk-wrap">'
+        f'<div class="article-risk-head"><span>风险核查结果（{evaluated} 家）</span>'
+        f'<span>近 12 个月起点 {cut}</span></div>'
+        f'<div class="article-risk-grid">{"".join(cards)}</div></div>'
+    )
+
+
 def _table(table: dict[str, Any], number: int) -> str:
     columns = table.get("columns") or []
     rows = table.get("rows") or []
+    if not columns or not rows:
+        return ""
     head = "".join(f'<th scope="col">{e(label)}</th>' for label in columns)
     body = "".join(
         "<tr>" + "".join(_cell(value) for value in row) + "</tr>"
@@ -212,6 +301,198 @@ def _table(table: dict[str, Any], number: int) -> str:
     )
 
 
+def build_cohort_data_insights(story: Mapping[str, Any]) -> list[dict[str, str]]:
+    """Build strictly evidence-first (先讲依据，再说结论) insights from the cohort story model."""
+    sections = list(story.get("sections") or ())
+    conc_sec = next((s for s in sections if isinstance(s, Mapping) and s.get("key") == "conclusions"), None)
+    if not conc_sec:
+        conc_sec = sections[0] if sections and isinstance(sections[0], Mapping) else None
+    items: list[dict[str, str]] = []
+    seen_ev: set[str] = set()
+
+    def _thesis_for_block(title: str, ev: str, rds: Mapping[str, Any] | None = None) -> tuple[str, str, str]:
+        if isinstance(rds, Mapping) and rds:
+            cur_n = int(rds.get("current_watch_count") or 0) + int(rds.get("redline_count") or 0)
+            if cur_n:
+                return "warn", "近期事项待核", "先复核近期及当前在办事项，授信前逐户确认案号和履行状态。"
+            return "info", "风险记录", "续签或调整账期前，按案号复核在办和历史事项的最新状态。"
+        t = f"{title} {ev}"
+        if any(k in t for k in ("风险时效", "回款预警", "当前高危", "涉诉观察")):
+            return "info", "风险记录", "复核时区分近期新增、当前在办及已经结案的事项。"
+        if any(k in t for k in ("目标客群", "定位层级", "实体制造", "梯队")):
+            return "info", "经营角色", "筛选同类企业时，分别核对生产、经销和技术服务角色，并确认对应产品。"
+        if any(k in t for k in ("高共识", "共性基线", "成立年限", "成熟存续")):
+            return "info", "名单共同特征", "成立年限和规模可用于初筛，纳入名单前还需确认实际经营业务。"
+        if any(k in t for k in ("行业", "地域", "区域", "省")):
+            return "info", "行业与地区", "安排区域走访时，先核对企业经营地址，再按具体产品和行业归组。"
+        if any(k in t for k in ("规模", "参保", "资本", "中大型")):
+            return "info", "企业规模", "按企业规模准备访谈时，应另行确认采购权限、预算及交付要求。"
+        if any(k in t for k in ("高频实质业务", "业务交集", "共同业务", "相似度")):
+            return "info", "共同业务", "可以用共同产品作为访谈起点，再核对实际应用及采购要求。"
+        return "info", "记录复核", "复核时查看各企业的原始记录及对应日期。"
+
+    if isinstance(conc_sec, Mapping):
+        for blk in list(conc_sec.get("subsections") or ()):
+            if not isinstance(blk, Mapping) or blk.get("tone") == "boundary":
+                continue
+            title = str(blk.get("title") or "").strip()
+            paras = [re.sub(r"\s+", " ", str(p or "").strip()) for p in (blk.get("paragraphs") or ()) if str(p or "").strip()]
+            rds = blk.get("risk_dual_summary") if isinstance(blk.get("risk_dual_summary"), Mapping) else None
+            ev_raw = paras[0] if paras else ""
+            if rds and not ev_raw:
+                ev_raw = (
+                    f"核验存量主体 {rds.get('checked_count', 0)} 家：近期高风险事项 {rds.get('redline_count', 0)} 家、"
+                    f"当期关注 {rds.get('current_watch_count', 0)} 家、仅历史已结 {rds.get('historical_only_count', 0)} 家、已查范围内未发现所列事项 {rds.get('clean_count', 0)} 家。"
+                )
+            if not title or not ev_raw or len(ev_raw) < 16 or ev_raw in seen_ev:
+                continue
+            if any(neg in ev_raw for neg in ("不足以形成", "暂无有效", "未检出共同")) or not re.search(r"\d", ev_raw):
+                continue
+            seen_ev.add(ev_raw)
+            from docx_report_kit import _fit_complete_clauses
+            ev = _fit_complete_clauses(ev_raw, max_chars=240, end_period=True)
+            if len(paras) >= 2 and len(paras[1]) >= 18 and paras[1] != ev_raw:
+                tone, tag, _ = _thesis_for_block(title, ev, rds)
+                co = _fit_complete_clauses(paras[1], max_chars=220, end_period=True)
+            else:
+                tone, tag, co = _thesis_for_block(title, ev, rds)
+            items.append({
+                "index": f"{len(items) + 1:02d}",
+                "topic": title,
+                "tag": tag,
+                "tone": tone,
+                "evidence": ev,
+                "conclusion": co,
+            })
+            if len(items) >= 5:
+                break
+
+    # Fallback using kpi_strip if < 2 items
+    if len(items) < 2 and story.get("kpi_strip"):
+        kpis = [k for k in (story.get("kpi_strip") or ()) if isinstance(k, Mapping)]
+        if kpis:
+            ev = "存量客群核心量化指标显示：" + "；".join(
+                f"{k.get('label')} {k.get('value')}（{k.get('note')}）" for k in kpis[:4]
+            ) + "。"
+            items.append({
+                "index": f"{len(items) + 1:02d}",
+                "topic": "存量客群核心基线与确权规模",
+                "tag": "量化基线",
+                "tone": "positive",
+                "evidence": ev,
+                "conclusion": "核对相似客户时，应结合名单中的企业身份、行业及实际经营记录。",
+            })
+    return items
+
+
+_COHORT_HL_RE = re.compile(
+    r"(?P<logic>(?:^|[，,；;])(?:基于|根据|依据|结合|综合|可以看出|可以分析出|可以判断|由此可见|说明))"
+    r"|(?P<risk>高风险|红线|预警|履约复核|历史陈案|误伤)"
+    r"|(?P<pos>高纯度|高共识|稳健|风控洁净|实质出清|跨样本稳定性|核心梯队|高度收敛)"
+    r"|(?P<opp>主赛道|产业带|集聚特征|精准评分|冷启动筛选|硬门槛|标准化|破冰话术|精准触达|扩样)"
+    r"|(?P<num>(?:约\s*)?\d[\d,]*(?:\.\d+)?\s*(?:%|％|家|项|类|个|年|省|市|条|行|人)|\d/\d+\s*家|近\s*12\s*个月)"
+    r"|(?P<ent>「[^」]{2,24}」|“[^”]{2,22}”)"
+)
+
+
+def _highlight_cohort_sentence_html(sentence: str) -> str:
+    cls_map = {
+        "logic": "hl-logic",
+        "risk": "hl-risk",
+        "pos": "hl-pos",
+        "opp": "hl-opp",
+        "num": "hl-num",
+        "ent": "hl-ent",
+    }
+    out = []
+    pos = 0
+    for m in _COHORT_HL_RE.finditer(sentence):
+        if m.start() > pos:
+            out.append(e(sentence[pos : m.start()]))
+        k = m.lastgroup or ""
+        t = m.group(0)
+        if k == "logic" and t[0] in "，,；;":
+            out.append(e(t[0]))
+            out.append(f'<span class="hl-logic">{e(t[1:])}</span>')
+        elif k in cls_map:
+            out.append(f'<span class="{cls_map[k]}">{e(t)}</span>')
+        else:
+            out.append(e(t))
+        pos = m.end()
+    if pos < len(sentence):
+        out.append(e(sentence[pos:]))
+    return "".join(out)
+
+
+def _highlight_cohort_sentence_md(sentence: str) -> str:
+    out = []
+    pos = 0
+    for m in _COHORT_HL_RE.finditer(sentence):
+        if m.start() > pos:
+            out.append(sentence[pos : m.start()])
+        k = m.lastgroup or ""
+        t = m.group(0)
+        if k == "logic" and t[0] in "，,；;":
+            out.append(t[0])
+            out.append(f"**{t[1:]}**")
+        elif k in ("logic", "risk", "pos", "opp", "num"):
+            out.append(f"**{t}**")
+        else:
+            out.append(t)
+        pos = m.end()
+    if pos < len(sentence):
+        out.append(sentence[pos:])
+    return "".join(out)
+
+
+def _fuse_cohort_sentence(ev: str, co: str, _idx_zero: int) -> str:
+    ev = scrub_public_copy(ev).strip("。；;，, ")
+    co = scrub_public_copy(co).strip("。；;，, ")
+    return "。".join(part for part in (ev, co) if part) + "。"
+
+
+def render_cohort_data_insights_md(story: Mapping[str, Any]) -> str:
+    items = build_cohort_data_insights(story)
+    if not items:
+        return ""
+    lines = ["## 数据洞察", ""]
+    for i, it in enumerate(items, 1):
+        sent = _fuse_cohort_sentence(it["evidence"], it["conclusion"], i - 1)
+        lines.append(f"{i}. **{it['index']}｜{it['topic']}**（{it['tag']}）：{_highlight_cohort_sentence_md(sent)}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _data_insights_section(story: dict[str, Any]) -> str:
+    items = build_cohort_data_insights(story)
+    if not items:
+        return ""
+    rows = []
+    for i, it in enumerate(items):
+        tone = e(it["tone"])
+        sent = _fuse_cohort_sentence(it["evidence"], it["conclusion"], i)
+        rows.append(
+            f'<div class="article-ins-item tone-{tone}">'
+            f'<span class="article-ins-num">{e(it["index"])}</span>'
+            f'<div class="article-ins-body">'
+            f'<div class="article-ins-head">'
+            f'<span class="article-ins-topic">{e(it["topic"])}</span>'
+            f'<span class="article-ins-tag">{e(it["tag"])}</span>'
+            f'</div>'
+            f'<p class="article-ins-sent">{_highlight_cohort_sentence_html(sent)}</p>'
+            f'</div>'
+            f'</div>'
+        )
+    return (
+        '<section class="article-insights-panel" id="v2-data-insights">'
+        '<div class="article-ins-top">'
+        '<h2 class="article-ins-title">数据洞察</h2>'
+        '</div>'
+        f'<div class="article-ins-list">{"".join(rows)}</div>'
+        '</section>'
+    )
+
+
 def article_html(
     title: str,
     story: dict[str, Any],
@@ -224,6 +505,8 @@ def article_html(
 ) -> str:
     """Return an escaped article body; the chart and appendix adapters return HTML."""
     main_parts = [_front(story)]
+    if insights_html := _data_insights_section(story):
+        main_parts.append(insights_html)
     figure_number = table_number = 0
     for section_no, section in enumerate(story.get("sections") or (), start=1):
         sec_key = section["key"]
@@ -251,11 +534,15 @@ def article_html(
                 f'<span class="article-subsection-no">{section_no}.{number}</span>'
                 f'{e(block.get("title") or "")}</h3>{_paragraphs(block.get("paragraphs") or [])}'
             )
+            if risk_dual_summary := block.get("risk_dual_summary"):
+                main_parts.append(_risk_tier_cards(risk_dual_summary))
             if arch_cards := block.get("archetype_cards"):
                 main_parts.append(_archetype_cards(arch_cards))
             elif table := block.get("table"):
-                table_number += 1
-                main_parts.append(_table(table, table_number))
+                rendered_tbl = _table(table, table_number + 1)
+                if rendered_tbl:
+                    table_number += 1
+                    main_parts.append(rendered_tbl)
             if chart:
                 figure_number += 1
                 main_parts.append(
@@ -534,6 +821,19 @@ ARTICLE_CSS = r"""
 .portfolio-article .business-neighbor-score{margin-left:6px;color:var(--ed-navy);font-weight:700;font-variant-numeric:tabular-nums}
 .portfolio-article .business-neighbor-meta{display:block;color:var(--ed-muted);font-size:10px;line-height:1.5}
 
+.portfolio-article .article-risk-wrap{margin:14px 0;padding:12px 14px;border:1px solid var(--ed-rule);border-radius:10px;background:#fbfdff}
+.portfolio-article .article-risk-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:10px;font-size:12px;font-weight:700;color:var(--ed-navy)}
+.portfolio-article .article-risk-head span:last-child{font-weight:600;color:var(--ed-muted)}
+.portfolio-article .article-risk-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.portfolio-article .article-risk-card{border-radius:8px;padding:10px 11px;display:flex;flex-direction:column;gap:4px}
+.portfolio-article .article-risk-label{margin:0;font-size:11.5px;font-weight:800;line-height:1.35}
+.portfolio-article .article-risk-val{margin:2px 0;font-size:18px;font-weight:800;font-variant-numeric:tabular-nums}
+.portfolio-article .article-risk-val span{font-size:11.5px;font-weight:600;opacity:.85}
+.portfolio-article .article-risk-desc{margin:0;font-size:11px;line-height:1.5;color:var(--ed-body)}
+.portfolio-article .article-risk-rep{margin:auto 0 0;padding-top:5px;border-top:1px dashed rgba(15,23,42,.12);font-size:10.5px;color:var(--ed-muted);line-height:1.45}
+.portfolio-article .article-kpi-card.tier-risk{border-top:3px solid #c92a2a;background:#fff8f8}
+.portfolio-article .article-kpi-card.tier-risk .article-kpi-value{color:#b91c1c}
+#article-recommendations .article-subsection.tier-risk{border-left:4px solid #c92a2a;background:#fffafa}
 @media screen and (max-width:1240px){
   .portfolio-edition.page{width:calc(100% - 32px);padding:30px 36px 42px}
   .portfolio-article .article-cover-hero{margin:-30px -36px 0;padding:34px 36px 28px}
@@ -543,6 +843,7 @@ ARTICLE_CSS = r"""
   .portfolio-article .article-cover-hero{margin:-24px -22px 0;padding:28px 22px 24px;border-radius:10px 10px 0 0}
   .portfolio-article .article-cover-title{font-size:30px}
   .portfolio-article .article-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .portfolio-article .article-risk-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .portfolio-article .article-arch-grid{grid-template-columns:1fr}
 }
 @media screen and (max-width:700px){
@@ -560,12 +861,36 @@ ARTICLE_CSS = r"""
   .portfolio-article .article-table{min-width:calc(var(--cols,4)*78px)}
 }
 @media screen and (max-width:460px){
-  .portfolio-article .article-facts,.portfolio-article .article-kpi-grid{grid-template-columns:1fr}
+  .portfolio-article .article-facts,.portfolio-article .article-kpi-grid,.portfolio-article .article-risk-grid{grid-template-columns:1fr}
   .portfolio-article .article-arch-rows>div{grid-template-columns:1fr;gap:2px}
   .portfolio-article .article-arch-head{flex-wrap:wrap;gap:6px}
 }
+.portfolio-article .article-insights-panel{margin:0 0 26px;padding:18px 20px 16px;background:var(--ed-paper);border:1px solid var(--ed-rule);border-top:3px solid var(--ed-navy-mid);border-radius:10px;box-shadow:0 4px 16px rgba(12,33,51,.06)}
+.portfolio-article .article-ins-top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-bottom:11px;margin-bottom:12px;border-bottom:1px solid var(--ed-rule)}
+.portfolio-article .article-ins-title{margin:0;padding:0;border:0;font-size:19px;font-weight:800;color:var(--ed-navy)}
+.portfolio-article .article-ins-list{display:flex;flex-direction:column;gap:8px}
+.portfolio-article .article-ins-item{display:grid;grid-template-columns:30px 1fr;gap:10px;align-items:start;padding:10px 13px;border-radius:8px;background:var(--ed-soft);border:1px solid var(--ed-rule);border-left:3.5px solid var(--ed-navy-mid)}
+.portfolio-article .article-ins-item.tone-positive{border-left-color:#059669}
+.portfolio-article .article-ins-item.tone-risk{border-left-color:#dc2626;background:#fff8f8}
+.portfolio-article .article-ins-item.tone-warn{border-left-color:#d97706;background:#fffdf5}
+.portfolio-article .article-ins-item.tone-opportunity{border-left-color:#0284c7}
+.portfolio-article .article-ins-num{display:inline-flex;align-items:center;justify-content:center;width:26px;height:22px;margin-top:2px;border-radius:5px;background:var(--ed-navy-mid);color:#fff;font-size:11px;font-weight:800}
+.portfolio-article .article-ins-body{display:flex;flex-direction:column;gap:4px}
+.portfolio-article .article-ins-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.portfolio-article .article-ins-topic{font-size:13px;font-weight:800;color:var(--ed-ink)}
+.portfolio-article .article-ins-tag{font-size:10px;font-weight:700;padding:1px 7px;border-radius:4px;background:#e2e8f0;color:#334155}
+.portfolio-article .article-ins-sent{margin:0;font-size:13px;line-height:1.72;color:var(--ed-body)}
+.portfolio-article .article-ins-sent .hl-logic{color:#0f3a6e;font-weight:800}
+.portfolio-article .article-ins-sent .hl-num{color:#1d4ed8;background:#eff6ff;padding:0 4px;border-radius:3px;font-weight:700}
+.portfolio-article .article-ins-sent .hl-ent{color:#312e81;font-weight:700}
+.portfolio-article .article-ins-sent .hl-pos{color:#065f46;background:#d1fae5;padding:0 4px;border-radius:3px;font-weight:700}
+.portfolio-article .article-ins-sent .hl-risk{color:#b91c1c;background:#fee2e2;padding:0 4px;border-radius:3px;font-weight:700}
+.portfolio-article .article-ins-sent .hl-opp{color:#075985;background:#e0f2fe;padding:0 4px;border-radius:3px;font-weight:700}
 """ + CONCLUSION_HIGHLIGHT_CSS + r"""
 @media print{
+  .portfolio-article .article-insights-panel{margin:0 0 6mm;padding:4mm 4.5mm;box-shadow:none;border-top:2pt solid var(--ed-navy-mid)}
+  .portfolio-article .article-ins-item{padding:2.5mm 3.5mm;break-inside:avoid}
+  .portfolio-article .article-ins-sent{font-size:8.8pt;line-height:1.58}
   .portfolio-article.page{width:auto !important;max-width:none !important;margin:0 !important;padding:0 !important;border:0 !important;border-radius:0 !important;box-shadow:none !important;background:#fff !important}
   .portfolio-article{color:#111;font-size:9.5pt;line-height:1.72}
   .portfolio-article .article-shell{display:block;margin-top:0}
@@ -590,7 +915,8 @@ ARTICLE_CSS = r"""
   .portfolio-article .article-section{margin:0 0 8mm}
   .portfolio-article .article-section h2{margin:0 0 4.5mm;padding-bottom:2.5mm;font-size:15pt;break-inside:avoid;break-after:avoid}
   .portfolio-article .article-subsection{margin:0 0 4.5mm;break-inside:auto}
-  .portfolio-article .article-conclusion-card,.portfolio-article .article-conclusion-boundary,#article-recommendations .article-subsection,.portfolio-article .article-arch-card{box-shadow:none;break-inside:avoid;padding:3.5mm 4.5mm}
+  .portfolio-article .article-conclusion-card,.portfolio-article .article-conclusion-boundary,#article-recommendations .article-subsection,.portfolio-article .article-arch-card,.portfolio-article .article-risk-wrap,.portfolio-article .article-risk-card{box-shadow:none;break-inside:avoid;padding:3.5mm 4.5mm}
+  .portfolio-article .article-risk-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:2.5mm}
   .portfolio-article .article-arch-grid{gap:3.5mm;margin:3.5mm 0}
   .portfolio-article .article-text{font-size:9.5pt;line-height:1.72;margin-bottom:2mm}
   .portfolio-article .article-table-block{border-radius:4px;margin:3.5mm 0;overflow:visible}
@@ -611,5 +937,23 @@ ARTICLE_CSS = r"""
   .portfolio-article .article-figure-caption{font-size:8.5pt}
   .portfolio-article .article-source{font-size:7.5pt}
   .portfolio-article a{color:inherit;text-decoration:none}
+  .portfolio-article .article-cover-nav{display:none}
+}
+.portfolio-article .article-cover-nav{margin:16px 0 0}
+.portfolio-article .article-cover-nav a{display:inline-block;margin:0 22px 8px 0;color:var(--ed-blue);font-weight:700;text-decoration:underline;text-underline-offset:4px}
+.portfolio-article [data-cohort-focus="business"] .article-cover-hero{background:#142f49}
+.portfolio-article [data-cohort-focus="business"] .article-cover-kicker{color:#b9d6e8}
+.portfolio-article [data-cohort-focus="business"] .article-cover-kicker::before{background:#b9d6e8}
+.portfolio-article [data-cohort-focus="risk"] .article-cover-hero{background:#f4eee6;border-top:6px solid #644635}
+.portfolio-article [data-cohort-focus="risk"] .article-cover-title{color:#342b25}
+.portfolio-article [data-cohort-focus="risk"] .article-cover-subtitle{color:#5d5047}
+.portfolio-article [data-cohort-focus="risk"] .article-cover-kicker{color:#70452d}
+.portfolio-article [data-cohort-focus="risk"] .article-cover-kicker::before{background:#91684e}
+.portfolio-article [data-cohort-focus] .article-cover-takeaway{padding:14px 0 0;border:none;border-top:2px solid #b6c9da;border-radius:0;background:transparent}
+.portfolio-article [data-cohort-focus="risk"] .article-cover-takeaway{border-color:#c8ac97}
+.portfolio-article [data-cohort-focus] .article-facts>div{padding:8px 0;background:transparent;border:0;border-top:1px solid var(--ed-rule);border-radius:0}
+@media screen and (min-width:960px){
+  .portfolio-article [data-cohort-focus="risk"] .article-cover-meta{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,28%);gap:0 32px;align-items:start}
+  .portfolio-article [data-cohort-focus="risk"] .article-facts{grid-column:2;grid-row:1 / span 3;grid-template-columns:1fr;gap:0}
 }
 """

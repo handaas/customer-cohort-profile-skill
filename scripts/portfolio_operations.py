@@ -928,6 +928,7 @@ def _risk_panel(ctx):
     anomaly_positive = _positive(ctx, ANOMALY, 'anomalyCount')
     reason = _first_text(ctx, ANOMALY, 'anomalyList.createReason')
     created = _first_text(ctx, ANOMALY, 'anomalyList.createDate')
+    removed_dates = _date_values(ctx, ANOMALY, 'anomalyList.removeDate')
     if anomaly_known:
         note = f'{len(anomaly_known)} 家给出异常计数'
         if len(anomaly_positive) != len(anomaly_known):
@@ -935,12 +936,15 @@ def _risk_panel(ctx):
         missing_anomaly = ctx.N - len(anomaly_known)
         if missing_anomaly:
             note += f'，{missing_anomaly} 家没有这项记录'
-        note += '；计数含已移出的记录。'
+        note += '；累计计数包含已移出的历史记录，当前在列与历史已移出拆分见“存量客群合规与风险时效分层”。'
         if reason:
-            note += f'其中 1 家列入原因“{reason}”'
+            note += f'典型列入原因如“{reason}”'
             if created:
                 note += f'（{created}）'
-            note += '，移出信息没有给出。'
+            if removed_dates:
+                note += f'；已见移出日期（最新 {max(removed_dates)}）。'
+            else:
+                note += '，未见移出日期记录。'
         rows.append(ctx.row(
             '经营异常计数', anomaly_positive, known=anomaly_known,
             scope=ctx.scope(ANOMALY), column='经营异常', note=note,

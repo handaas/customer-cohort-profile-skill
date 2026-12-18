@@ -13,10 +13,11 @@ from portfolio_business_similarity import build_business_similarity
 from portfolio_commonality import commonalities
 from portfolio_facts import FACE, INDUSTRY, PRODUCT, SIZE, TAGS, PortfolioFacts, panel
 from portfolio_operations import operations
+from portfolio_risk_dual import build_cohort_risk_dual_track, build_risk_dual_chapter
 from portfolio_segments import validated_result_panels
 from portfolio_structure import structure
 
-EDITION = 'customer-portfolio-v6'
+EDITION = 'customer-portfolio-v7'
 TITLE = '存量客户业务识别与相似度报告'
 GOAL = '从客户名单提炼高共识业务与经营共性，识别主要目标客群与筛选口径，剥离泛化套话与外围噪声。'
 
@@ -144,6 +145,8 @@ def build_portfolio(report, *, source_file_sha256=None):
     stats = similarity['counts']
     business, organization, geography = structure(ctx)
     operating, history = operations(ctx)
+    risk_dual = build_cohort_risk_dual_track(ctx)
+    risk_chapters = build_risk_dual_chapter(ctx, risk_dual)
     evidence_chapters, groups = commonalities(ctx)
     members = _member_ledger(ctx, groups)
     from portfolio_cohort_discovery import build_cohort_discovery
@@ -158,9 +161,11 @@ def build_portfolio(report, *, source_file_sha256=None):
                     for key, title, blocks in business_chapters)
     chapters.extend(_chapter(key, title, blocks, '多维画像与建模')
                     for key, title, blocks in board_chapters)
+    chapters.extend(_chapter(key, title, blocks, '风险时效分层')
+                    for key, title, blocks in risk_chapters)
     chapters.extend(_chapter(key, title, blocks, '名单内共性核对')
                     for key, title, blocks in evidence_chapters)
-    main_panels = [blocks[0] for _, _, blocks in (*cohort_chapters, *business_chapters, *evidence_chapters)]
+    main_panels = [blocks[0] for _, _, blocks in (*cohort_chapters, *business_chapters, *risk_chapters, *evidence_chapters)]
     chapters.extend([
         _chapter('overview', '名单与资料口径', [scope_panel]),
         _chapter('business', '登记行业与业务词备查', business),
@@ -221,6 +226,8 @@ def build_portfolio(report, *, source_file_sha256=None):
                     cohorts=groups, members=members, topics=facts, evidence=evidence, coverage=coverage,
                     business_similarity=similarity, portfolio_brief=brief,
                     models=core.get('models', []), confirmed_scope=declared)
+    if risk_dual:
+        new_core['risk_dual_track'] = risk_dual
     summary = [p['finding'] for p in main_panels]
     archetypes = next((p for _, _, ps in cohort_chapters for p in ps if p.get('key') == 'cohort-target-archetypes'), None)
     consensus = next((p for _, _, ps in cohort_chapters for p in ps if p.get('key') == 'cohort-consensus-traits'), None)

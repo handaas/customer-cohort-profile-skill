@@ -53,9 +53,9 @@ def parser():
     p.add_argument('--exclude-suspects', action='store_true', help='显式排除预检识别的疑似无效/测试/删除标记行（默认不静默删除，先给建议清单）')
     p.add_argument('--out-dir', type=Path, help='--from-report 专用：同批次内的新目录，禁止覆盖旧件')
     p.add_argument('--output', type=Path, help='JSON 文件名或本批次内的路径')
-    p.add_argument('--report-output', type=Path, help='本批次内报告路径；同一结果产出 HTML/MD/XLSX')
-    p.add_argument('--markdown-only', action='store_true', help='仅生成 JSON/Markdown，无需 Node.js')
-    p.add_argument('--pdf', action='store_true', help='同时生成 PDF（需要 Chromium）')
+    p.add_argument('--report-output', type=Path, help='本批次内报告路径；默认产出 HTML 看板、Word 专报 (.docx) 与冻结 JSON')
+    p.add_argument('--markdown-only', action='store_true', help='仅生成 JSON/Markdown（离线轻量校验模式，无需 Node.js）')
+    p.add_argument('--pdf', action='store_true', help='兼容参数：额外生成 PDF（V3 默认不输出 PDF）')
     return p
 
 
@@ -240,10 +240,12 @@ def _outputs(a, run, folder):
         if p.is_relative_to(run / '.state') or p.is_relative_to(run / 'forms') or p.suffix.lower() not in suffixes:
             raise SkillError('输出扩展名或路径无效，不得写入状态或表单目录。')
         return p
-    document = dest(a.report_output, 'report.html', {'.html','.md'})
-    paths = {'json':dest(a.output, 'report.json', {'.json'}), 'md':document.with_suffix('.md')}
-    if not a.markdown_only:
-        paths.update(html=document.with_suffix('.html'), xlsx=document.with_suffix('.xlsx'))
+    document = dest(a.report_output, 'report.html', {'.html', '.docx', '.md'})
+    paths = {'json': dest(a.output, 'report.json', {'.json'})}
+    if a.markdown_only:
+        paths['md'] = document.with_suffix('.md')
+    else:
+        paths.update(html=document.with_suffix('.html'), docx=document.with_suffix('.docx'))
         if a.pdf:
             paths['pdf'] = document.with_suffix('.pdf')
     return paths
@@ -258,10 +260,22 @@ def public_scope(scope):
 
 
 def _write_bundle(report, paths):
+    import pathlib as _ndg_pl, sys as _ndg_sys
+    _ndg_dir = str(_ndg_pl.Path(__file__).resolve().parent)
+    if _ndg_dir not in _ndg_sys.path:
+        _ndg_sys.path.insert(0, _ndg_dir)
+    from no_data_guard import abort_if_no_data as _abort_if_no_data
+    _abort_if_no_data(report, domain_slug="customer-cohort-profile-skill", domain_label="存量客户群体画像")
     from render_report import publish
     write_json(paths['json'], report)
-    publish(report, html_path=paths.get('html'), md_path=paths['md'],
-            xlsx_path=paths.get('xlsx'), pdf_path=paths.get('pdf'))
+    publish(
+        report,
+        html_path=paths.get('html'),
+        docx_path=paths.get('docx'),
+        md_path=paths.get('md'),
+        xlsx_path=paths.get('xlsx'),
+        pdf_path=paths.get('pdf'),
+    )
 
 
 def _recompile_target(run, source, path):
@@ -358,8 +372,8 @@ def deliver(a, run, request, rows, views, metadata, scope):
         edition = EDITION
     else:
         edition = OVERVIEW_EDITION if basic else DISCOVERY_EDITION
-    signature = short_hash([edition,request['input_digest'],metadata['snapshot_id'],metadata['business'],metadata['goal'],
-                            metadata['mode'],scope,a.markdown_only,a.pdf,str(a.output or ''),str(a.report_output or '')])
+    signature = short_hash(['v3-html-docx-json', edition, request['input_digest'], metadata['snapshot_id'], metadata['business'], metadata['goal'],
+                            metadata['mode'], scope, a.markdown_only, a.pdf, str(a.output or ''), str(a.report_output or '')])
     folder = run / 'deliveries' / signature
     manifest = folder / 'manifest.json'
     if manifest.exists():
@@ -397,15 +411,24 @@ def deliver(a, run, request, rows, views, metadata, scope):
         for key, dest in paths.items():
             dest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             os.replace(stage[key], dest)
-    # Also place user-friendly named copies at the top of the run directory alongside archived deliveries/<signature>/
+    # Also place user-friendly V3 named copies at the top of the run directory alongside archived deliveries/<signature>/
     import shutil
     safe_proj = re.sub(r'[\\/:*?"<>|\s]+', '_', str(run.name or '客群画像')).strip('_') or '客群画像'
     named_files: dict[str, str] = {}
     for key, dest in paths.items():
-        if dest.is_file() and dest.suffix.lower() in ('.html', '.pdf', '.xlsx', '.md'):
+        if dest.is_file() and dest.suffix.lower() in ('.html', '.docx'):
             friendly = run / f'存量客户多维画像报告_{safe_proj}{dest.suffix.lower()}'
             shutil.copy2(dest, friendly)
             named_files[key] = str(friendly)
+        elif key == 'json' and dest.is_file():
+            friendly = run / 'report.json'
+            shutil.copy2(dest, friendly)
+            named_files[key] = str(friendly)
+    if not a.markdown_only:
+        for retired_ext in ('.md', '.pdf', '.xlsx'):
+            if retired_ext.lstrip('.') not in paths:
+                stale = run / f'存量客户多维画像报告_{safe_proj}{retired_ext}'
+                stale.unlink(missing_ok=True)
     receipt = {'run':run.name, 'status':'dry_run' if metadata['mode']=='dry-run' else 'delivered',
                'snapshot_id':metadata['snapshot_id'], 'complete':metadata['complete'], 'row_count':len(rows),
                'subject_count': len(report['core_analysis']['profiles']), 'files':{k:str(p) for k,p in paths.items()},

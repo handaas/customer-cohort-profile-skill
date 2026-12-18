@@ -165,6 +165,48 @@ class ConnectionSettings:
 # ---------------------------------------------------------------------------
 
 
+
+def _make_sse_safe_http_client(httpx_mod: Any, **kwargs: Any) -> Any:
+    """Create an httpx.AsyncClient whose SSE aiter_lines splits ONLY on CR/LF (immune to U+2028/U+2029)."""
+    class _SseSafeAsyncClient(httpx_mod.AsyncClient):
+        async def send(self, request: Any, *args: Any, **send_kwargs: Any) -> Any:
+            resp = await super().send(request, *args, **send_kwargs)
+            ctype = (resp.headers.get("content-type") or "").lower()
+            if "text/event-stream" in ctype:
+                orig_aiter_text = resp.aiter_text
+
+                async def _safe_aiter_lines():
+                    buf = ""
+                    async for chunk in orig_aiter_text():
+                        buf += chunk
+                        start = 0
+                        i = 0
+                        n = len(buf)
+                        while i < n:
+                            ch = buf[i]
+                            if ch == "\n":
+                                yield buf[start:i]
+                                i += 1
+                                start = i
+                            elif ch == "\r":
+                                if i + 1 < n:
+                                    yield buf[start:i]
+                                    i += 2 if buf[i + 1] == "\n" else 1
+                                    start = i
+                                else:
+                                    break
+                            else:
+                                i += 1
+                        buf = buf[start:]
+                    if buf:
+                        yield buf.rstrip("\r")
+
+                resp.aiter_lines = _safe_aiter_lines  # type: ignore[assignment]
+            return resp
+
+    return _SseSafeAsyncClient(**kwargs)
+
+
 def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
 
@@ -801,7 +843,7 @@ async def _http_streams(settings: ConnectionSettings) -> AsyncIterator[tuple[Any
         connect=min(settings.connect_timeout_seconds, settings.timeout_seconds),
         read=max(settings.timeout_seconds, 300.0),
     )
-    async with httpx.AsyncClient(
+    async with _make_sse_safe_http_client(httpx, 
         headers=headers,
         timeout=timeout,
         follow_redirects=False,

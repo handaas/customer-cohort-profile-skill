@@ -19,10 +19,11 @@ _FIGURE_CAPTIONS = {
     'conclusion-size': '按规模可判企业计数；未知规模未入图。',
     'conclusion-cohorts': '按目标客群原型或业务模式客群计企业数；同一企业只归一类。',
     'conclusion-business': '条长为有对应记录的企业数；同一企业可出现在多项。',
+    'compliance-risk-dual-overview': '按风险时效状态互斥分层（当前高危预警 / 近12月一般涉诉观察 / 仅存历史已结 / 全周期清洁），合计等于有效核查主体数。',
 }
 
 _BUSINESS_CHAPTERS = ('cohort-discovery', 'business-identification', 'business-similarity', 'board-modeling')
-_PRIOR_CHAPTERS = ('organization-pattern', 'hiring-pattern', 'direct-links', 'history', 'validation')
+_PRIOR_CHAPTERS = ('compliance-risk-dual', 'organization-pattern', 'hiring-pattern', 'direct-links', 'history', 'validation')
 
 
 def _sample(report, business=False):
@@ -52,9 +53,11 @@ def _sample(report, business=False):
 
 
 def _archetype_tier(title: str) -> str:
-    if '核心主力客群' in title:
+    if '核心主力客群' in title or '核心制造一梯队' in title or '核心制造二梯队' in title:
         return 'core'
-    if '垂直协同客群' in title:
+    if '核心细分客群' in title:
+        return 'companion' if '其他配套' in title else 'core'
+    if '垂直协同客群' in title or '核心制造三梯队' in title:
         return 'companion'
     if '延伸/长尾客群' in title:
         return 'tail'
@@ -76,6 +79,8 @@ def _block(panel, panels):
         result['refs'].append('common-hiring-proof')
     if panel.get('display') in ('bar', 'matrix', 'scatter', 'composition', 'pie', 'line', 'radar') and key in _FIGURE_CAPTIONS:
         result['figure'] = dict(panel=key, title=panel['title'], caption=_FIGURE_CAPTIONS[key])
+    if isinstance(panel.get('risk_dual_summary'), dict):
+        result['risk_dual_summary'] = panel['risk_dual_summary']
     if table := panel.get('proof_table'):
         result['table'] = table
         if key == 'cohort-target-archetypes':
@@ -154,6 +159,20 @@ def _build_kpi_strip(report, panels, count, similarity, has_similarity):
             note=f'占 {100 * profiled / count:.1f}% 可用于业务对齐',
             tier='blue',
         ))
+    risk_panel = panels.get('compliance-risk-dual-overview') or {}
+    if isinstance(risk_panel.get('risk_dual_summary'), dict):
+        rd = risk_panel['risk_dual_summary']
+        rd_tiers = {t['tier_code']: t for t in (rd.get('tiers') or []) if isinstance(t, dict)}
+        high_cnt = int((rd_tiers.get('current_high') or {}).get('count') or 0)
+        eval_cnt = int(rd.get('evaluated_subjects') or 0)
+        hist_cnt = int((rd_tiers.get('historical_only') or {}).get('count') or 0)
+        if eval_cnt > 0:
+            strip.append(dict(
+                label='当前高危回款预警',
+                value=f'{high_cnt} 家',
+                note=f'已核查 {eval_cnt} 家（仅存历史已结 {hist_cnt} 家）',
+                tier='risk' if high_cnt > 0 else 'teal',
+            ))
     return strip[:4]
 
 
