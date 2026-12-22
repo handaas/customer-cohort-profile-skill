@@ -126,6 +126,15 @@ python scripts/compose_report.py --from-report "output/客户结构/deliveries/<
 - `--output`、`--report-output` 可指定本批次内的自定义路径，不覆盖已有其他交付。默认按快照目录归档，不能将报告写到 `/tmp`。
 - `seed_operating_brief.py` 仅用于离线复算 **2024-01 至 2025-12 的对公存款全正样本固定对照**：`python scripts/seed_operating_brief.py --input output/<批次>/deliveries/<快照>/report.json --output-dir output/<批次>/经营简报 --positive-seeds`。需用户确认，且三条固定对照规则都满足拆分复核门槛才会导出。正常的新名单分析**不调用**该脚本，不继承其规则、行业或年份。
 
+### 快速查看示例交付物
+
+全部业务场景示例成品已整理在 [examples/README.md](examples/README.md)，点击下方链接可直接快速查看：
+
+| 示例场景 | 模式 | 快速查看 |
+| --- | --- | --- |
+| 标杆客群风险时效分层实测 · 存量客户业务识别与相似度报告 | `contract_cohort` | [HTML](examples/cohort_risk_dual_track/存量客户多维画像报告_标杆客群风险时效分层实测.html) · [Word](examples/cohort_risk_dual_track/存量客户多维画像报告_标杆客群风险时效分层实测.docx) · [JSON](examples/cohort_risk_dual_track/report.json) · [说明](examples/cohort_risk_dual_track/README.md) |
+| 工业自动化客户多维画像 · 存量客户多维度B2B画像与客群建模报告 | `contract_cohort` | [HTML](examples/cohort_auto_manufacturing/存量客户多维画像报告_工业自动化客户多维画像.html) · [Word](examples/cohort_auto_manufacturing/存量客户多维画像报告_工业自动化客户多维画像.docx) · [JSON](examples/cohort_auto_manufacturing/report.json) · [说明](examples/cohort_auto_manufacturing/README.md) |
+
 ## 源码仓库自测（不访问旷湖）
 
 以下测试与 `tests/` 仅在本机源码仓库运行，不随 Skill 远端发布；示例命令中的 `output/` 路径也仅本地可用。
@@ -140,3 +149,8 @@ python scripts/modeling.py --self-check         # 固定种子的合成数据，
 新增专题回归见 `tests/test_new_topic_metrics.py`：覆盖 4 个专题、6 个产品、官网/关联域名拆分、七类法律记录独立、真实零与未知分离，以及累计总数不借用确认期间。
 
 [使用流程](SKILL.md) · [十板块数据与多维建模](references/board-data-modeling.md) · [报告结构与内容蓝图](references/report-blueprint.md) · [接口与专题](references/api_reference.md) · [画像口径](references/analysis.md) · [模型与验证](references/models.md) · [报告输出规范](references/report-output.md) · [商标路由部署记录](references/trademark-route-deployment.md)
+
+## 延伸阅读
+
+- [产品介绍与业务场景说明（PRODUCT_README.md）](PRODUCT_README.md)
+- [业务场景示例交付物总览（examples/README.md）](examples/README.md)

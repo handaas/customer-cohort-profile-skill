@@ -1,0 +1,31 @@
+{
+  "skill": "customer-cohort-profile-skill",
+  "kind": "latest_finalized_examples",
+  "note": "与项目 README、PRODUCT_README 中的业务场景一一对应；早期历史验收归档保留在本地 test-records/。",
+  "scenarios": [
+    {
+      "id": "cohort_risk_dual_track",
+      "mode": "contract_cohort",
+      "title": "标杆客群风险时效分层实测 · 存量客户业务识别与相似度报告",
+      "subject": "标杆客群风险时效分层实测 · 存量客户业务识别与相似度报告",
+      "collected_at": "2026-12-08",
+      "deliverables": [
+        "存量客户多维画像报告_标杆客群风险时效分层实测.html",
+        "存量客户多维画像报告_标杆客群风险时效分层实测.docx",
+        "report.json"
+      ]
+    },
+    {
+      "id": "cohort_auto_manufacturing",
+      "mode": "contract_cohort",
+      "title": "工业自动化客户多维画像 · 存量客户多维度B2B画像与客群建模报告",
+      "subject": "工业自动化客户多维画像 · 存量客户多维度B2B画像与客群建模报告",
+      "collected_at": "2026-12-08",
+      "deliverables": [
+        "存量客户多维画像报告_工业自动化客户多维画像.html",
+        "存量客户多维画像报告_工业自动化客户多维画像.docx",
+        "report.json"
+      ]
+    }
+  ]
+}

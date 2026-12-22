@@ -84,6 +84,13 @@
 | 常规存量客群十板块多维画像 | HTML 交互看板 + Word 专报 + JSON 数据 | 高共识共性提炼、登记套话剥离、客群层级划分与跨行业业务相似度 |
 | 含风险时效分层的存量客群核查 | HTML 交互看板 + Word 专报 + JSON 数据 | 实际核查家数分母、当前高危/近期观察/历史已结四层预警与逐企台账 |
 
+**快速查看示例交付物**（更多说明见 [示例总览](examples/README.md)）：
+
+| 示例场景 | 快速查看 |
+| --- | --- |
+| 标杆客群风险时效分层实测 · 存量客户业务识别与相似度报告 | [HTML](examples/cohort_risk_dual_track/存量客户多维画像报告_标杆客群风险时效分层实测.html) · [Word](examples/cohort_risk_dual_track/存量客户多维画像报告_标杆客群风险时效分层实测.docx) · [JSON](examples/cohort_risk_dual_track/report.json) · [说明](examples/cohort_risk_dual_track/README.md) |
+| 工业自动化客户多维画像 · 存量客户多维度B2B画像与客群建模报告 | [HTML](examples/cohort_auto_manufacturing/存量客户多维画像报告_工业自动化客户多维画像.html) · [Word](examples/cohort_auto_manufacturing/存量客户多维画像报告_工业自动化客户多维画像.docx) · [JSON](examples/cohort_auto_manufacturing/report.json) · [说明](examples/cohort_auto_manufacturing/README.md) |
+
 ## 💡 使用数据时，请留意
 
 - **共性不等于购买意向或客户价值。** 公开特征重合能帮您看清“老客户通常具备哪些客观特征”，但不能仅靠公开属性推断采购预算、结算流程或谁一定会下单。
