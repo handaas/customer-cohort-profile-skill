@@ -100,9 +100,9 @@ GROUP_SOURCE_LABELS = {
 }
 
 CLAIM_LABELS = {
-    "api_fact": "接口事实",
-    "fact": "接口事实",
-    "observed": "接口事实",
+    "api_fact": "公开登记事实",
+    "fact": "公开登记事实",
+    "observed": "公开登记事实",
     "user_reported": "用户自报",
     "user_input": "用户自报",
     "rule": "规则判断",
@@ -290,6 +290,10 @@ _PUBLIC_COPY_SUBS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"核心研判"), "分析要点"),
     (re.compile(r"抓手"), "核查重点"),
     (re.compile(r"提纯"), "按条件筛选"),
+    (re.compile(r"接口返回的市场条目数"), "公开记录披露的海外市场条目数"),
+    (re.compile(r"明细单类上限为接口披露前"), "明细单类上限为公开记录前"),
+    (re.compile(r"公开接口(?:返回|不返回|不覆盖|原始)"), "公开记录"),
+    (re.compile(r"上游接口"), "公开数据来源"),
 )
 
 

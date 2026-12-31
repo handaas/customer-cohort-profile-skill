@@ -2893,7 +2893,11 @@ _V3_DOCX_LEAK_RE = re.compile(
     r"(?i)(\bmcp\b|-mcp-server|\b[a-z0-9-]+-skill\b|本\s*skill|专项\s*skill|"
     r"不能据此推断|不能推出|不能推定|只用于核验线索|不能视为两次独立信号|扩大分页采样范围|"
     r"接口原始精度|明细含未完整采集的来源|数据问题发现以及处理方式|数据清洗|待清洗噪声|"
-    r"自动路由依据|智能模式识别|--max-pages|待AI语义审校|数据草稿)"
+    r"自动路由依据|智能模式识别|--max-pages|待AI语义审校|数据草稿|"
+    r"公开接口(?:返回|不返回|不覆盖|原始)|接口返回|上游接口|未调用[^\n，。；]{0,16}接口|扩展接口|静态接口记录|登记接口返回|名录接口)"
+)
+_V3_DOCX_SAMPLE_BADGE_RE = re.compile(
+    r"(?:【样例演练】|【样例】|（样例）|\(样例\)|（样例演练）|\(样例演练\))"
 )
 _V3_DOCX_GARBAGE_RE = re.compile(
     r"(style\s*=|text-align:|font-size:|display:\s*none|</?(?:p|div|span|br|table|td|tr|strong|font)\b|"
@@ -3255,6 +3259,9 @@ def audit_docx_quality(
     m_leak = _V3_DOCX_LEAK_RE.search(full_text)
     if m_leak:
         errs.append(f"Word 命中禁用/工程/甩锅/清洗词「{m_leak.group(0)}」")
+    m_badge = _V3_DOCX_SAMPLE_BADGE_RE.search(full_text)
+    if m_badge:
+        errs.append(f"Word 正文/表格残留样例演练徽章「{m_badge.group(0)}」")
     if "［" in full_text or "］" in full_text:
         errs.append("Word 残留生僻全角括号「［］」，应统一为「【】」")
     if "第-名" in full_text:
@@ -3558,6 +3565,17 @@ def audit_html_docx_parity(
         struct_ok = False
         errs.append(f"Word 业务明细与结构化表格数据行严重缩水（仅 {word_biz_rows} 行，而 HTML 单表最高达 {html_max_tbl_rows} 行），请补充核心分析表与代表性明细清单")
     checks["v3_parity_structure_ok"] = struct_ok
+    html_vis_text = re.sub(r"<(?:script|style)\b[^>]*>[\s\S]*?</(?:script|style)>", " ", html_raw, flags=re.I)
+    html_vis_text = re.sub(r"<[^>]+>", " ", html_vis_text)
+    m_html_iface = re.search(
+        r"(?:公开接口(?:返回|不返回|不覆盖|原始)|接口返回|上游接口|未调用[^\n，。；]{0,16}接口|扩展接口|静态接口记录|登记接口返回|名录接口)",
+        html_vis_text,
+    )
+    if m_html_iface:
+        errs.append(f"HTML 命中半底层接口术语「{m_html_iface.group(0)}」")
+    m_html_badge = _V3_DOCX_SAMPLE_BADGE_RE.search(html_vis_text)
+    if m_html_badge:
+        errs.append(f"HTML 正文/表格残留样例演练徽章「{m_html_badge.group(0)}」")
     checks["v3_html_docx_parity_ok"] = len(errs) == 0
     return {"ok": len(errs) == 0, "errors": errs, "checks": checks}
 

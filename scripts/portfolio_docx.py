@@ -152,6 +152,39 @@ _COHORT_GLOSSARY: list[tuple[str, str]] = [
 ]
 
 
+def _has_cohort_risk_data(report: Mapping[str, Any] | None) -> bool:
+    """Return True iff the risk topic was queried/archived or risk stratification data is populated."""
+    if not isinstance(report, Mapping):
+        return True
+    core = report.get("core_analysis") if isinstance(report.get("core_analysis"), Mapping) else {}
+    rd = core.get("risk_dual_track") or report.get("risk_dual_track")
+    if isinstance(rd, Mapping) and (
+        int(rd.get("evaluated_subjects") or 0) > 0
+        or bool(rd.get("tiers"))
+        or bool(rd.get("enterprises"))
+    ):
+        return True
+    cs = core.get("confirmed_scope") if isinstance(core.get("confirmed_scope"), Mapping) else {}
+    for sel in (cs.get("selections") or ()):
+        if isinstance(sel, Mapping) and str(sel.get("topic") or "").strip().lower() == "risk":
+            return True
+    pa = core.get("portfolio_article") if isinstance(core.get("portfolio_article"), Mapping) else {}
+    for sec in (pa.get("sections") or ()):
+        if isinstance(sec, Mapping) and sec.get("key") == "compliance-risk-dual":
+            return True
+    for ch in (core.get("portfolio_chapters") or ()):
+        if isinstance(ch, Mapping) and ch.get("key") == "compliance-risk-dual":
+            return True
+    return False
+
+
+def _get_cohort_glossary(report: Mapping[str, Any] | None = None) -> list[tuple[str, str]]:
+    """Return glossary aligned with topics present in report; preserves 100% default glossary when risk is present."""
+    if report is None or _has_cohort_risk_data(report):
+        return list(_COHORT_GLOSSARY)
+    return [(term, desc) for term, desc in _COHORT_GLOSSARY if term != "存量客群风险时效双轨分层"]
+
+
 # --------------------------------------------------------------------------- #
 # Text Cleaning & Semantic Tokenization
 # --------------------------------------------------------------------------- #
@@ -1680,15 +1713,16 @@ def build_cohort_docx(
         [3.6, 13.4],
     )
 
+    has_risk = _has_cohort_risk_data(raw_report)
     _add_section_heading(
         doc,
         "附录二：指标口径与专业术语注释",
-        "客户特征、业务相似度和风险记录的统计口径",
+        "客户特征、业务相似度和风险记录的统计口径" if has_risk else "客户特征与业务相似度的统计口径",
     )
     _add_styled_table(
         doc,
         ["专业术语 / 核心指标", "口径定义与业务解读说明"],
-        [[term, desc] for term, desc in _COHORT_GLOSSARY],
+        [[term, desc] for term, desc in _get_cohort_glossary(raw_report)],
         [4.5, 12.5],
     )
 
@@ -1709,7 +1743,11 @@ def build_cohort_docx(
                 or "存量客户多维画像"
             ),
             "sub_title": "存量客户业务识别、共性建模与相似度专报",
-            "pillars": "客群结构定位 | 逐企业务相似度 | 风险时效双轨分层",
+            "pillars": (
+                "客群结构定位 | 逐企业务相似度 | 风险时效双轨分层"
+                if has_risk
+                else "客群结构定位 | 多维特征建模 | 逐企业务相似度"
+            ),
             "gen_date": gen_date,
             "has_xlsx": False,
             "has_html": True,

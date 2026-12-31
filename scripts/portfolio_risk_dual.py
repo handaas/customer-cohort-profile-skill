@@ -831,7 +831,7 @@ def build_risk_dual_chapter(ctx: Any, summary: Mapping[str, Any] | None) -> list
         sources=risk_sources,
         period=f'切分点 {cut}；按风险紧急程度从高到低排列（优先介入 → 一般观察 → 仅存历史 → 全周期清洁）。',
         interpretation='逐企对照“当前存续/近12个月新增”与“历史已结/已移出”两栏，可直接区分回款恶化预警对象与仅存历史背景记录的正常客户。',
-        limit='各项风险维度允许同一家企业同时命中多类，维度行之间不可直接相加；明细单类上限为接口披露前 50 条。',
+        limit='各项风险维度允许同一家企业同时命中多类，维度行之间不可直接相加；明细单类上限为公开记录前 50 条。',
         display='table',
     )
     detail_panel['proof_table'] = {

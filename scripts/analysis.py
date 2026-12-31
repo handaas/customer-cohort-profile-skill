@@ -1876,7 +1876,7 @@ def _build_auto_candidates(ctx: _Context) -> None:
             evidence_for_member=evidence,
             dimension="topic",
             value=topic,
-            caveat="仅表示接口有已取得记录，不代表完整经营事实或实时需求",
+            caveat="仅表示公开来源有已取得记录，不代表完整经营事实或实时需求",
         )
 
     # 5) Structural fallbacks.  These are useful only when they have enough
@@ -2929,7 +2929,7 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
         _spec("trade_models", "贸易模式", "list", ["tradeModelList"], "贸易模式原文。"),
         _spec("domestic_markets", "国内主要市场", "list", ["domesticMainMarketList"], "销售区域不是注册地。"),
         _spec("foreign_markets", "海外主要市场", "list", ["foreignMainMarketList"], "销售区域不是注册地。"),
-        _spec("foreign_market_count", "海外市场数", "count", ["foreignMainMarketValueList"], "接口返回的市场条目数。"),
+        _spec("foreign_market_count", "海外市场数", "count", ["foreignMainMarketValueList"], "公开记录披露的海外市场条目数。"),
         _spec("shop_num", "店铺数", "sum", ["shopNum"], "渠道快照计数。", unit="个"),
         _spec("brands", "产品品牌", "list", ["productBrandList"], "品牌原文。"),
     ],
@@ -2938,7 +2938,7 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
         _spec("bid_type", "公告类型", "top", ["resultList.infoType", "infoType"], "公告类型原文。"),
         _spec("bid_region", "项目地区", "top", ["resultList.projectRegion", "projectRegion"], "公告地区。"),
         _spec("bid_amount", "项目金额", "sum", ["resultList.projectAmount", "projectAmount"], "按来源单位分组；不跨单位合计。"),
-        _spec("bid_range", "公告日期范围", "range", ["resultList.publishDate", "publishDate"], "公告发布日期；接口无期间过滤。"),
+        _spec("bid_range", "公告日期范围", "range", ["resultList.publishDate", "publishDate"], "公告发布日期；公开来源无期间过滤。"),
         _spec("bid_customers", "采购方", "list", ["resultList.purchasingBidderList", "purchasingBidderList"], "公开公告中的采购方，不等于全部客户。"),
         _spec("bid_winners", "中标方", "list", ["resultList.winningBidderList", "winningBidderList"], "公开公告中的中标方。"),
     ],
@@ -2958,7 +2958,7 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
     "建筑业项目合同信息": [
         _spec("contract_type", "合同类型", "top", ["resultList.contractType", "contractType"], "合同类型原文。"),
         _spec("contract_amount", "合同金额", "sum", ["resultList.contractAmount", "contractAmount"], "按来源单位分组。"),
-        _spec("contract_range", "签约日期范围", "range", ["resultList.signingDate", "signingDate"], "签约日期；接口无期间过滤。"),
+        _spec("contract_range", "签约日期范围", "range", ["resultList.signingDate", "signingDate"], "签约日期；公开来源无期间过滤。"),
         _spec("contract_proprietor", "发包方", "list", ["resultList.proprietor", "proprietor"], "合同发包方原文。"),
         _spec("contract_contractor", "承包方", "list", ["resultList.contractingUnit", "contractingUnit"], "合同承包方原文。"),
     ],
@@ -2972,7 +2972,7 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
     ],
     "企业外贸订单地区": [
         _spec("dest_country_top", "目的国", "top", ["resultList.destCountry", "destCountry"], "目的国原文。"),
-        _spec("order_count", "订单数", "sum", ["resultList.count", "count"], "接口汇总计数。", unit="单"),
+        _spec("order_count", "订单数", "sum", ["resultList.count", "count"], "公开来源汇总计数。", unit="单"),
         _spec("order_amount", "订单金额", "sum", ["resultList.amount", "amount"], "来源单位为美元。"),
         _spec("order_weight", "订单重量", "sum", ["resultList.weight", "weight"], "来源单位为千克。"),
     ],
@@ -2990,9 +2990,9 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
         _spec("brand_names", "品牌名称", "list", ["storeList.brandName", "brandName"], "品牌原文。"),
     ],
     "餐饮品牌门店统计": [
-        _spec("stat_cities", "城市门店分布", "pairs", ["cityStatsList.city", "cityStatsList.count"], "按城市统计，接口前十条限制。", unit="个"),
-        _spec("stat_provinces", "省份门店分布", "pairs", ["provinceStatsList.province", "provinceStatsList.count"], "按省份统计，接口前十条限制。", unit="个"),
-        _spec("stat_store_total", "统计门店总数", "sum", ["cityStatsTotal"], "接口统计总数，不是企业总营收。", unit="个"),
+        _spec("stat_cities", "城市门店分布", "pairs", ["cityStatsList.city", "cityStatsList.count"], "按城市统计，公开来源仅披露前十条。", unit="个"),
+        _spec("stat_provinces", "省份门店分布", "pairs", ["provinceStatsList.province", "provinceStatsList.count"], "按省份统计，公开来源仅披露前十条。", unit="个"),
+        _spec("stat_store_total", "统计门店总数", "sum", ["cityStatsTotal"], "公开来源统计总数，不是企业总营收。", unit="个"),
     ],
     "企业国内外网店概况": [
         _spec("domestic_shops", "国内店铺数", "sum", ["domesticEshopCount"], "当前快照店铺概况。", unit="个"),
@@ -3007,7 +3007,7 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
     "软著明细": [
         _spec("software_count", "软著登记数", "count_distinct", ["resultList.srRegisterNum", "srRegisterNum"], "登记号去重；软著不等于对外销售。", unit="个"),
         _spec("software_names", "软件名称", "top", ["resultList.srSoftwareName", "srSoftwareName"], "软件名称原文。"),
-        _spec("software_range", "登记日期范围", "range", ["resultList.srRegisterDate", "srRegisterDate"], "登记日期；接口无期间过滤。"),
+        _spec("software_range", "登记日期范围", "range", ["resultList.srRegisterDate", "srRegisterDate"], "登记日期；公开来源无期间过滤。"),
     ],
     "专利统计": [
         _spec("patent_types", "专利类型分布（累计快照）", "breakdown", ["patentTypeStat"], "来源为累计快照，无业务年份；不是某年度计数。", unit="件"),
@@ -3026,7 +3026,7 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
         _spec("standard_type", "标准类型", "top", ["resultList.stdStandardType", "stdStandardType"], "标准类型原文。"),
         _spec("standard_kind", "标准类别", "top", ["resultList.stdStandardKind", "stdStandardKind"], "标准类别原文。"),
         _spec("standard_status", "标准状态", "top", ["resultList.stdStandardStatus", "stdStandardStatus"], "标准状态原文。"),
-        _spec("standard_range", "发布日期范围", "range", ["resultList.stdIssueDate", "stdIssueDate"], "发布日期；接口无期间过滤。"),
+        _spec("standard_range", "发布日期范围", "range", ["resultList.stdIssueDate", "stdIssueDate"], "发布日期；公开来源无期间过滤。"),
         _spec("standard_titles", "标准名称", "list", ["resultList.stdTitle", "stdTitle"], "标准名称原文。"),
     ],
     "资质证书明细": [
@@ -3084,11 +3084,11 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
         _spec("job_count", "招聘岗位数", "count", ["resultList.recruitingName", "recruitingName"], "招聘记录数；招聘不等于净增员。", unit="个"),
         _spec("job_city", "招聘城市", "top", ["resultList.recruitingCity", "recruitingCity"], "招聘城市，不是注册地或办公地。"),
         _spec("job_education", "学历要求", "top", ["resultList.recruitingEducation", "recruitingEducation"], "学历要求原文。"),
-        _spec("job_range", "发布日期范围", "range", ["resultList.recruitingPublishedTime", "recruitingPublishedTime"], "发布日期；接口无期间过滤。"),
+        _spec("job_range", "发布日期范围", "range", ["resultList.recruitingPublishedTime", "recruitingPublishedTime"], "发布日期；公开来源无期间过滤。"),
         _spec("job_names", "招聘岗位", "list", ["resultList.recruitingName", "recruitingName"], "岗位原文。"),
     ],
     "经营实力": [
-        _spec("income_years", "营收序列年份", "range", [], "按来源年度序列；接口无年份过滤。"),
+        _spec("income_years", "营收序列年份", "range", [], "按来源年度序列；公开来源无年份过滤。"),
         _spec("income_growth", "最近营收变化比例", "latest", ["incomeList.growth_rate", "growth_rate"], "来源比例原文；不折算精确营收。"),
         _spec("profit_growth", "最近利润变化比例", "latest", ["profitList.growth_rate", "growth_rate"], "来源比例原文。"),
         _spec("tax_growth", "最近纳税变化比例", "latest", ["taxList.growth_rate", "growth_rate"], "来源比例原文。"),
@@ -3097,7 +3097,7 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
     ],
     "融资信息": [
         _spec("financing_count", "融资次数", "sum", ["fpFinancingCount"], "融资次数，不代表采购预算。", unit="次"),
-        _spec("financing_range", "融资日期范围", "range", ["fpFinancingList.financingTime", "financingTime"], "融资事件日期；接口无期间过滤。"),
+        _spec("financing_range", "融资日期范围", "range", ["fpFinancingList.financingTime", "financingTime"], "融资事件日期；公开来源无期间过滤。"),
         _spec("financing_series", "融资轮次", "top", ["fpFinancingList.financingSeries", "financingSeries"], "融资轮次原文。"),
         _spec("financing_amount", "融资金额", "sum", ["fpFinancingList.financingAmount", "financingAmount"], "按来源单位分组。"),
         _spec("investor_count", "投资方数", "count_distinct", ["fpFinancingList.investorList", "investorList"], "投资方条目数。", unit="个"),
@@ -3109,7 +3109,7 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
         _spec("segment_type", "主营构成分类", "top", ["resultList.reportMainBusinessAnalysis.mainOpType", "mainOpType"], "主营构成分类原文。"),
     ],
     "对外投资": [
-        _spec("outbound_total", "对外投资总数（累计快照）", "sum", ["total"], "接口累计对外投资数量，按主体相加；不按本报告期间截断，不是本期间新增投资。", unit="家"),
+        _spec("outbound_total", "对外投资总数（累计快照）", "sum", ["total"], "公开来源累计对外投资数量，按主体相加；不按本报告期间截断，不是本期间新增投资。", unit="家"),
         _spec("portfolio_companies", "已披露被投资企业数", "count_distinct", ["resultList.name"], "按被投企业名称去重；仅已取得记录，分页截断时不提供完整计数；不等于集团全部成员。", unit="家"),
         _spec("portfolio_names", "被投资企业", "list", ["resultList.name"], "被投企业名称原文；仅已披露记录，不能推为控股或统一采购。"),
         _spec("portfolio_ratio", "对外投资持股比例（来源值）", "pairs", ["resultList.name", "resultList.ratio"], "按被投企业分别展示来源比例值；文档未声明单位，不换算为百分比，也不可相加。"),
@@ -3121,11 +3121,11 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
     "推广情况": [
         _spec("last_promotion", "最后推广时间", "range", ["lastPrmtTime"], "每个主体最后一次可观察到的推广日期，汇总为名单内最早/最晚；不代表持续投放或当前在投。"),
         _spec("promotion_sources", "推广渠道", "list", ["prmtSources"], "推广渠道原文；渠道存在不等于有推广花费、曝光或转化。"),
-        _spec("promotion_competitors", "推广竞品数量", "sum", ["prmtCompetitorsNumber"], "接口按主体返回的竞品计数相加；不是去重竞品数，不能推断投放预算。", unit="个"),
-        _spec("promotion_links", "推广链接数量", "sum", ["prmtLinksNumber"], "接口按主体返回的链接计数相加；不是曝光、点击或成交，不能推断推广花费或销售额。", unit="个"),
+        _spec("promotion_competitors", "推广竞品数量", "sum", ["prmtCompetitorsNumber"], "按主体披露的竞品计数相加；不是去重竞品数，不能推断投放预算。", unit="个"),
+        _spec("promotion_links", "推广链接数量", "sum", ["prmtLinksNumber"], "按主体披露的链接计数相加；不是曝光、点击或成交，不能推断推广花费或销售额。", unit="个"),
     ],
     "域名信息": [
-        _spec("domain_total", "备案域名总数（接口累计）", "sum", ["total"], "接口累计域名数量，按主体相加；不按本报告期间截断。", unit="个"),
+        _spec("domain_total", "备案域名总数（累计快照）", "sum", ["total"], "公开来源累计域名数量，按主体相加；不按本报告期间截断。", unit="个"),
         _spec("domain_count", "已披露域名数", "count_distinct", ["resultList.domainName"], "按域名去重；仅已取得记录，分页截断时不提供完整计数；关联域名不等于本企业官网。", unit="个"),
         _spec("domain_official", "标记为官网的主体", "flag", ["resultList.isHomePage"], "来源 isHomePage 标记；是官网标记不等于归属已核验或当前可访问。"),
         _spec("domain_official_count", "标记为官网的域名数", "count_flag", ["resultList.isHomePage"], "只统计已取得记录中的官网标记数；与其他域名分开，不把关联域名写成官网。", unit="个", flag_value=True),
@@ -3148,19 +3148,19 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
         _spec("site_login", "官网注册登录模块", "flag", ["domainLogin"], "来源模块标记。"),
     ],
     "法律诉讼风险概况": [
-        _spec("court_total", "法院公告总数（累计快照）", "sum", ["caTotal"], "接口累计法院公告数，不按报告期间截断；公开记录不等于信用风险结论，各类别不能相加。", unit="条"),
+        _spec("court_total", "法院公告总数（累计快照）", "sum", ["caTotal"], "公开来源累计法院公告数，不按报告期间截断；公开记录不等于信用风险结论，各类别不能相加。", unit="条"),
         _spec("court_records", "法院公告记录数", "count_distinct", ["caList._id"], "按公告ID去重；仅统计确认窗口内已取得列表，不是累计总数；分页截断时不提供完整计数。", unit="条"),
-        _spec("filing_total", "立案公告总数（累计快照）", "sum", ["caLianTotal"], "接口累计立案公告数，不按报告期间截断；公开记录不等于信用风险结论。", unit="条"),
+        _spec("filing_total", "立案公告总数（累计快照）", "sum", ["caLianTotal"], "公开来源累计立案公告数，不按报告期间截断；公开记录不等于信用风险结论。", unit="条"),
         _spec("filing_records", "立案公告记录数", "count_distinct", ["caLianList._id"], "按公告ID去重；仅统计确认窗口内已取得列表，不是累计总数；分页截断时不提供完整计数。", unit="条"),
-        _spec("hearing_total", "开庭公告总数（累计快照）", "sum", ["caKaitingTotal"], "接口累计开庭公告数，不按报告期间截断；公开记录不等于信用风险结论。", unit="条"),
+        _spec("hearing_total", "开庭公告总数（累计快照）", "sum", ["caKaitingTotal"], "公开来源累计开庭公告数，不按报告期间截断；公开记录不等于信用风险结论。", unit="条"),
         _spec("hearing_records", "开庭公告记录数", "count_distinct", ["caKaitingList._id"], "按公告ID去重；仅统计确认窗口内已取得列表，不是累计总数；分页截断时不提供完整计数。", unit="条"),
-        _spec("judgment_total", "裁判文书总数（累计快照）", "sum", ["jdTotal"], "接口累计裁判文书数，不按报告期间截断；公开记录不等于信用风险结论。", unit="条"),
+        _spec("judgment_total", "裁判文书总数（累计快照）", "sum", ["jdTotal"], "公开来源累计裁判文书数，不按报告期间截断；公开记录不等于信用风险结论。", unit="条"),
         _spec("judgment_records", "裁判文书记录数", "count_distinct", ["jdList._id"], "按文书ID去重；仅统计确认窗口内已取得列表，不是累计总数；分页截断时不提供完整计数。", unit="条"),
-        _spec("enforcement_total", "被执行人总数（累计快照）", "sum", ["enforcementTotal"], "接口累计被执行人数，不按报告期间截断；公开记录不等于信用风险结论。", unit="条"),
+        _spec("enforcement_total", "被执行人总数（累计快照）", "sum", ["enforcementTotal"], "公开来源累计被执行人数，不按报告期间截断；公开记录不等于信用风险结论。", unit="条"),
         _spec("enforcement_records", "被执行人记录数", "count_distinct", ["enforcementList._id"], "按被执行记录ID去重；仅统计确认窗口内已取得列表，不是累计总数；分页截断时不提供完整计数。", unit="条"),
-        _spec("dishonest_total", "失信被执行人总数（累计快照）", "sum", ["edTotal"], "接口累计失信被执行人数，不按报告期间截断；公开记录不等于信用风险结论。", unit="条"),
+        _spec("dishonest_total", "失信被执行人总数（累计快照）", "sum", ["edTotal"], "公开来源累计失信被执行人数，不按报告期间截断；公开记录不等于信用风险结论。", unit="条"),
         _spec("dishonest_records", "失信被执行人记录数", "count_distinct", ["edList._id"], "按失信记录ID去重；仅统计确认窗口内已取得列表，不是累计总数；分页截断时不提供完整计数。", unit="条"),
-        _spec("limited_total", "限制高消费总数（累计快照）", "sum", ["limitedTotal"], "接口累计限制高消费数，不按报告期间截断；公开记录不等于信用风险结论。", unit="条"),
+        _spec("limited_total", "限制高消费总数（累计快照）", "sum", ["limitedTotal"], "公开来源累计限制高消费数，不按报告期间截断；公开记录不等于信用风险结论。", unit="条"),
         _spec("limited_records", "限制高消费记录数", "count_distinct", ["limitedList._id"], "按限高记录ID去重；仅统计确认窗口内已取得列表，不是累计总数；分页截断时不提供完整计数。", unit="条"),
         _spec("judgment_dates", "裁判文书发布日期范围", "range", ["jdList.jdPublishDate"], "发布日期原文；不是完整诉讼时间线。"),
         _spec("enforcement_dates", "被执行人立案日期范围", "range", ["enforcementList.efCaseCreateTime"], "立案日期原文；不是完整执行时间线。"),
@@ -3168,7 +3168,7 @@ PRODUCT_SPECS: dict[str, list[dict[str, Any]]] = {
         _spec("limited_dates", "限制高消费立案日期范围", "range", ["limitedList.efCaseCreateTime"], "立案日期原文；不是完整限高时间线。"),
     ],
     "经营异常": [
-        _spec("anomaly_total", "经营异常数量（接口累计）", "sum", ["anomalyCount"], "接口按主体返回的数量，包含历史上已移出记录；不等于当前仍在经营异常名录；真实0与未知分开。", unit="条"),
+        _spec("anomaly_total", "经营异常数量（累计快照）", "sum", ["anomalyCount"], "公开来源按主体披露的数量，包含历史上已移出记录；不等于当前仍在经营异常名录；真实0与未知分开。", unit="条"),
         _spec("anomaly_reasons", "列入经营异常原因", "list", ["anomalyList.createReason"], "列入原因原文；仅本报告窗口内已取得记录，不是全部历史。"),
         _spec("anomaly_authorities", "列入决定机关", "top", ["anomalyList.createAuthority"], "列入决定机关原文。"),
         _spec("anomaly_create_range", "列入日期范围", "range", ["anomalyList.createDate"], "本报告窗口内的列入日期；不是当前状态日期。"),
@@ -4697,7 +4697,7 @@ def _build_insights(ctx: _Context) -> None:
                 "evidence_ids": topic_evidence or row.get("evidence_ids") or [],
                 "counterexample": "",
                 "limitation": (
-                    "接口覆盖有限；快照不是全量历史；缺报/未披露不按零处理；"
+                    "公开记录覆盖有限；快照不是全量历史；缺报/未披露不按零处理；"
                     "同一企业多类明细不能相乘。"
                 ),
             }

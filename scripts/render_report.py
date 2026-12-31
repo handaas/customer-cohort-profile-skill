@@ -1147,7 +1147,7 @@ def _summary_chapter(view: ReportView) -> tuple[str, str, str] | None:
         body.append('<ul class="exec-list">' + "".join(f"<li>{_eh(line)}</li>" for line in view.executive) + "</ul>")
     if not body:
         return None
-    note = "只复述冻结报告中的业务判断；接口事实、用户自报与模型推断在专节分列。"
+    note = "只复述冻结报告中的业务判断；公开登记事实、用户自报与模型推断在专节分列。"
     return ("summary", "业务摘要", note, "".join(body))
 
 
@@ -1616,7 +1616,7 @@ def _insights_chapter(view: ReportView, shown_evidence: set[str]) -> tuple[str, 
             f'<div class="i-head"><h3>{_e(title)}</h3><div>{"".join(meta)}</div></div>'
             f'{"".join(body)}</article>'
         )
-    note = "接口事实、用户自报、规则判断和模型推断分别标注；用户自报与模型不写成 API 事实。"
+    note = "公开登记事实、用户自报、规则判断和模型推断分别标注；用户自报与模型不写成公开登记事实。"
     extra = f'<p class="print-only table-note">其余 {max(0, len(view.insights) - 6)} 条洞察见 HTML 全文。</p>' if len(view.insights) > 6 else ""
     return ("insights", "结构化洞察", note, "".join(cards) + extra)
 
